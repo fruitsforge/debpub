@@ -57,6 +57,11 @@ func (p *Publisher) PublishDebFiles(ctx context.Context, debFilePaths []string) 
 	if len(debFilePaths) == 0 {
 		return errors.New("no deb files provided to publish")
 	}
+	slog.DebugContext(ctx, "Starting Debian package publishing workflow",
+		"candidateCount", len(debFilePaths),
+		"codename", p.cfg.Codename,
+		"component", p.cfg.Component,
+	)
 
 	// 1. Inspect all candidate packages locally before acquiring lock
 	var candidates []*debian.DebPackage
@@ -163,11 +168,20 @@ func (p *Publisher) PublishDebFiles(ctx context.Context, debFilePaths []string) 
 			if !errors.Is(err, storage.ErrNotFound) {
 				return fmt.Errorf("phase 2: error reading existing index %s: %w", indexPath, err)
 			}
+			slog.DebugContext(ctx, "No existing Packages index found; initializing new index", "path", indexPath, "arch", arch)
 			index = debian.NewIndex()
+		} else {
+			slog.DebugContext(ctx, "Loaded existing Packages index", "path", indexPath, "arch", arch, "existingPackages", len(index.Packages))
 		}
 
 		// Merge candidates
 		for _, s := range stanzas {
+			slog.DebugContext(ctx, "Merging package stanza into index",
+				"package", s.Package,
+				"version", s.Version,
+				"arch", s.Architecture,
+				"preserveVersions", p.cfg.PreserveVersions,
+			)
 			index.AddOrUpdate(s, p.cfg.PreserveVersions)
 		}
 

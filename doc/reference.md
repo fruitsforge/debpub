@@ -18,6 +18,7 @@ debpub publish [flags] <file.deb|pattern|directory...>
 | Flag | Shorthand | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `--config` | | string | | Path to `debpub.json` configuration file |
+| `--verbose` | `-v` | count | `0` | Increase logging verbosity (`-v` debug, `-vv` trace with source locations, `-vvv` include AWS SDK/transport diagnostics) |
 | `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`) |
 | `--codename` | `-c` | string | *(Required)* | Debian distribution codename (`stable`, `bookworm`, `jammy`) |
 | `--component` | `-m` | string | `main` | Debian repository component (`main`, `contrib`, `non-free`) |
@@ -66,6 +67,7 @@ debpub serve [flags]
 | `--server-tls-cert` | | string | `""` | Path to TLS certificate file for HTTPS |
 | `--server-tls-key` | | string | `""` | Path to TLS private key file for HTTPS |
 | `--config` | | string | | Path to `debpub.json` configuration file |
+| `--verbose` | `-v` | count | `0` | Increase logging verbosity (`-v` debug, `-vv` trace with source locations, `-vvv` include AWS SDK/transport diagnostics) |
 | `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`) |
 | `--codename` | `-c` | string | `""` | Distribution codename (auto-discovered if omitted) |
 | `--component` | `-m` | string | `main` | Repository component (auto-discovered from `Release` or `dists/`) |

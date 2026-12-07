@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"time"
@@ -9,11 +10,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"debpub/internal/config"
+	"debpub/internal/logging"
 	"debpub/internal/version"
 )
 
 var (
 	configFile string
+	verbosity  int
 	cfg        *config.Config
 
 	rootCmd = &cobra.Command{
@@ -24,6 +27,9 @@ var (
 It supports distributed locking on AWS S3 (and S3-compatible backends), SFTP,
 and local filesystems, generating gzip, bzip2, and xz compressed indices,
 and dual manifest formats (InRelease and Release.gpg).`,
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			slog.SetDefault(logging.NewLogger(cmd.ErrOrStderr(), verbosity))
+		},
 	}
 )
 
@@ -67,6 +73,7 @@ func init() {
 	cfg = config.DefaultConfig()
 
 	rootCmd.PersistentFlags().StringVar(&configFile, "config", "", "Path to debpub.json configuration file")
+	rootCmd.PersistentFlags().CountVarP(&verbosity, "verbose", "v", "Increase logging verbosity (-v debug, -vv trace with source, -vvv include SDK/transport diagnostics)")
 	rootCmd.PersistentFlags().StringVar(&cfg.Storage, "storage", cfg.Storage, "Storage backend: s3, sftp, file")
 	rootCmd.PersistentFlags().StringVarP(&cfg.Codename, "codename", "c", "", "Debian distribution codename (e.g. stable, bookworm, jammy)")
 	rootCmd.PersistentFlags().StringVarP(&cfg.Component, "component", "m", cfg.Component, "Debian repository component (e.g. main, contrib, non-free)")
@@ -145,6 +152,7 @@ func loadConfigWithPrecedence(cmd *cobra.Command) error {
 	if err := config.LoadConfigFile(configFile, fileCfg); err != nil {
 		return err
 	}
+	slog.Debug("Loaded configuration file", "path", configFile)
 
 	// Apply file configuration only for flags that were NOT explicitly set on the command line
 	applyStringIfNotChanged(cmd, "storage", &cfg.Storage, fileCfg.Storage)
