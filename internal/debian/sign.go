@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 )
@@ -85,8 +86,21 @@ func (s *GPGSigner) runGPG(ctx context.Context, args []string, input []byte) ([]
 		}()
 	}
 
+	slog.DebugContext(ctx, "Executing gpg signing command",
+		"args", cmdArgs,
+		"keyID", s.KeyID,
+		"hasPassphrase", s.Passphrase != "",
+		"inputBytes", len(input),
+	)
+
 	if err := cmd.Run(); err != nil {
+		if stderr.Len() > 0 {
+			slog.DebugContext(ctx, "gpg stderr output", "stderr", stderr.String())
+		}
 		return nil, fmt.Errorf("gpg execution failed (%s): %w", stringsTrim(stderr.String()), err)
+	}
+	if stderr.Len() > 0 {
+		slog.DebugContext(ctx, "gpg stderr output", "stderr", stderr.String())
 	}
 
 	return stdout.Bytes(), nil

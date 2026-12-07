@@ -12,12 +12,15 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	smithylogging "github.com/aws/smithy-go/logging"
 	"github.com/spf13/cobra"
 
 	"debpub/internal/config"
 	"debpub/internal/debian"
+	"debpub/internal/logging"
 	"debpub/internal/storage"
 )
 
@@ -57,6 +60,32 @@ func normalizeAndLogConfig(cmd *cobra.Command, cfg *config.Config) {
 	} else {
 		slog.Warn("Distributed repository locking is disabled")
 	}
+
+	slog.Debug("Resolved runtime configuration",
+		"storage", cfg.Storage,
+		"codename", cfg.Codename,
+		"component", cfg.Component,
+		"suite", cfg.Suite,
+		"localDir", cfg.LocalDir,
+		"bucket", cfg.Bucket,
+		"prefix", cfg.Prefix,
+		"s3Endpoint", cfg.S3Endpoint,
+		"s3Region", cfg.S3Region,
+		"s3Profile", cfg.S3Profile,
+		"s3ForcePathStyle", cfg.S3ForcePathStyle,
+		"s3LegacyLocking", cfg.S3LegacyLocking,
+		"sftpHost", cfg.SFTPHost,
+		"sftpPort", cfg.SFTPPort,
+		"sftpUser", cfg.SFTPUser,
+		"sftpHasKey", cfg.SFTPKeyPath != "",
+		"sftpHasPassword", cfg.SFTPPassword != "",
+		"sign", cfg.Sign,
+		"gpgKey", cfg.GPGKey,
+		"gpgHasPassphrase", cfg.GPGPassphrase != "",
+		"preserveVersions", cfg.PreserveVersions,
+		"lockEnabled", cfg.LockEnabled,
+		"verbosity", verbosity,
+	)
 }
 
 func buildStorageBackend(ctx context.Context) (storage.StorageBackend, error) {
@@ -66,6 +95,7 @@ func buildStorageBackend(ctx context.Context) (storage.StorageBackend, error) {
 		if baseDir == "" {
 			baseDir = config.DefaultLocalDir
 		}
+		slog.Debug("Initializing file storage backend", "baseDir", baseDir)
 		return storage.NewFileBackend(baseDir)
 
 	case "s3":
@@ -79,6 +109,14 @@ func buildStorageBackend(ctx context.Context) (storage.StorageBackend, error) {
 		}
 		if cfg.S3Region != "" {
 			optFns = append(optFns, awsconfig.WithRegion(cfg.S3Region))
+		}
+		if verbosity >= 3 {
+			optFns = append(optFns,
+				awsconfig.WithClientLogMode(aws.LogRetries|aws.LogRequest|aws.LogResponse),
+				awsconfig.WithLogger(smithylogging.LoggerFunc(func(classification smithylogging.Classification, format string, v ...any) {
+					logging.Trace(ctx, "aws-sdk", "classification", string(classification), "detail", fmt.Sprintf(format, v...))
+				})),
+			)
 		}
 		awsCfg, err := awsconfig.LoadDefaultConfig(ctx, optFns...)
 		if err != nil {
@@ -94,6 +132,16 @@ func buildStorageBackend(ctx context.Context) (storage.StorageBackend, error) {
 			}
 		})
 
+		slog.Debug("Initializing S3 storage backend",
+			"bucket", cfg.Bucket,
+			"prefix", cfg.Prefix,
+			"region", awsCfg.Region,
+			"endpoint", cfg.S3Endpoint,
+			"forcePathStyle", cfg.S3ForcePathStyle,
+			"legacyLocking", cfg.S3LegacyLocking,
+			"sdkTracing", verbosity >= 3,
+		)
+
 		return storage.NewS3Backend(storage.S3Options{
 			Client:        s3Client,
 			Bucket:        cfg.Bucket,
@@ -105,6 +153,14 @@ func buildStorageBackend(ctx context.Context) (storage.StorageBackend, error) {
 		if cfg.SFTPHost == "" {
 			return nil, errors.New("missing required --sftp-host for sftp storage")
 		}
+		slog.Debug("Initializing SFTP storage backend",
+			"host", cfg.SFTPHost,
+			"port", cfg.SFTPPort,
+			"user", cfg.SFTPUser,
+			"basePath", cfg.Prefix,
+			"hasKey", cfg.SFTPKeyPath != "",
+			"hasPassword", cfg.SFTPPassword != "",
+		)
 		return storage.NewSFTPBackend(storage.SFTPOptions{
 			Host:     cfg.SFTPHost,
 			Port:     cfg.SFTPPort,

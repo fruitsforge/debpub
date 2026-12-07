@@ -13,6 +13,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+
+	"debpub/internal/logging"
 )
 
 // S3Backend implements StorageBackend for AWS S3 and S3-compatible endpoints.
@@ -52,6 +54,7 @@ func (s *S3Backend) key(path string) string {
 // Get retrieves an object reader from AWS S3 storage.
 func (s *S3Backend) Get(ctx context.Context, path string) (io.ReadCloser, error) {
 	key := s.key(path)
+	logging.Trace(ctx, "s3 storage get", "bucket", s.bucket, "key", key)
 	output, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
@@ -76,6 +79,7 @@ func (s *S3Backend) Get(ctx context.Context, path string) (io.ReadCloser, error)
 // Put writes an object to AWS S3 storage.
 func (s *S3Backend) Put(ctx context.Context, path string, data io.Reader, size int64, contentType string) error {
 	key := s.key(path)
+	logging.Trace(ctx, "s3 storage put", "bucket", s.bucket, "key", key, "size", size, "contentType", contentType)
 	input := &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
@@ -103,6 +107,7 @@ func (s *S3Backend) PutBytes(ctx context.Context, path string, data []byte, cont
 // Delete removes an object from AWS S3 storage.
 func (s *S3Backend) Delete(ctx context.Context, path string) error {
 	key := s.key(path)
+	logging.Trace(ctx, "s3 storage delete", "bucket", s.bucket, "key", key)
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
@@ -116,6 +121,7 @@ func (s *S3Backend) Delete(ctx context.Context, path string) error {
 // Exists checks if an object exists in AWS S3 storage.
 func (s *S3Backend) Exists(ctx context.Context, path string) (bool, error) {
 	key := s.key(path)
+	logging.Trace(ctx, "s3 storage exists", "bucket", s.bucket, "key", key)
 	_, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
@@ -139,6 +145,7 @@ func (s *S3Backend) Exists(ctx context.Context, path string) (bool, error) {
 // List returns relative object paths matching a prefix in AWS S3 storage.
 func (s *S3Backend) List(ctx context.Context, prefix string) ([]string, error) {
 	fullPrefix := s.key(prefix)
+	logging.Trace(ctx, "s3 storage list", "bucket", s.bucket, "prefix", fullPrefix)
 	var keys []string
 
 	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
@@ -166,6 +173,7 @@ func (s *S3Backend) List(ctx context.Context, prefix string) ([]string, error) {
 // PutIfNotExist uses S3 conditional write (If-None-Match: "*") with legacy fallback.
 func (s *S3Backend) PutIfNotExist(ctx context.Context, path string, data []byte) error {
 	key := s.key(path)
+	logging.Trace(ctx, "s3 storage put-if-not-exist", "bucket", s.bucket, "key", key, "size", len(data), "legacyLocking", s.legacyLocking)
 
 	if !s.legacyLocking {
 		// Attempt native S3 conditional write
