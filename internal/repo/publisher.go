@@ -1,17 +1,21 @@
+// Package repo implements Debian repository workflows and storage-backed metadata operations.
+//
+// File organization convention: split files by domain concept and workflow rather than
+// grouping unrelated functions into generic helper/shared files:
+//   - Command workflows: publisher.go (publish), copy.go (copy/promote), etc.
+//   - Shared domain operations: index.go (Packages* index I/O), release.go (Release manifest & GPG signing).
 package repo
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path"
 	"slices"
 	"strings"
 
-	"debpub/internal/compress"
 	"debpub/internal/config"
 	"debpub/internal/debian"
 	"debpub/internal/lock"
@@ -151,22 +155,15 @@ func (p *Publisher) PublishDebFiles(ctx context.Context, debFilePaths []string) 
 
 	for arch, stanzas := range archGroups {
 		modifiedArchs[arch] = true
-		binaryArch := "binary-" + arch
-		indexPath := path.Join("dists", p.cfg.Codename, p.cfg.Component, binaryArch, "Packages")
+		indexPath := path.Join("dists", p.cfg.Codename, p.cfg.Component, "binary-"+arch, "Packages")
 
 		// Fetch existing index if available
-		index := debian.NewIndex()
-		rc, err := p.storage.Get(ctx, indexPath)
-		if err == nil {
-			existingData, errRead := io.ReadAll(rc)
-			_ = rc.Close()
-			if errRead == nil {
-				if parsedIdx, errParse := debian.ParseIndex(existingData); errParse == nil {
-					index = parsedIdx
-				}
+		index, err := readPackagesIndex(ctx, p.storage, indexPath)
+		if err != nil {
+			if !errors.Is(err, storage.ErrNotFound) {
+				return fmt.Errorf("phase 2: error reading existing index %s: %w", indexPath, err)
 			}
-		} else if !errors.Is(err, storage.ErrNotFound) {
-			return fmt.Errorf("phase 2: error reading existing index %s: %w", indexPath, err)
+			index = debian.NewIndex()
 		}
 
 		// Merge candidates
@@ -174,35 +171,11 @@ func (p *Publisher) PublishDebFiles(ctx context.Context, debFilePaths []string) 
 			index.AddOrUpdate(s, p.cfg.PreserveVersions)
 		}
 
-		rawIndex := index.Serialize()
-		compressedRes, err := compress.CompressAll(rawIndex)
+		checksums, err := uploadCompressedIndex(ctx, p.storage, p.cfg.Codename, p.cfg.Component, arch, index)
 		if err != nil {
-			return fmt.Errorf("phase 2: compression failed for %s: %w", indexPath, err)
+			return fmt.Errorf("phase 2: %w", err)
 		}
-
-		// Upload all compression variants (Packages, Packages.gz, Packages.bz2, Packages.xz)
-		baseDir := path.Join("dists", p.cfg.Codename, p.cfg.Component, binaryArch)
-		relPathBase := path.Join(p.cfg.Component, binaryArch, "Packages")
-
-		for _, out := range compressedRes.AllOutputs() {
-			variantStoragePath := baseDir + "/Packages" + out.Ext
-			variantRelPath := relPathBase + out.Ext
-
-			slog.Info("Phase 2: Uploading index variant", "path", variantStoragePath, "size", out.Size)
-			err := p.storage.PutBytes(ctx, variantStoragePath, out.Data, "text/plain")
-			if err != nil {
-				return fmt.Errorf("phase 2: failed uploading index variant %s: %w", variantStoragePath, err)
-			}
-
-			allIndexChecksums = append(allIndexChecksums, debian.IndexChecksum{
-				Path:   variantRelPath,
-				Size:   out.Size,
-				MD5:    out.MD5,
-				SHA1:   out.SHA1,
-				SHA256: out.SHA256,
-				SHA512: out.SHA512,
-			})
-		}
+		allIndexChecksums = append(allIndexChecksums, checksums...)
 	}
 
 	// 6. Phase 3: Atomic Release Manifest Activation
@@ -227,37 +200,8 @@ func (p *Publisher) PublishDebFiles(ctx context.Context, debFilePaths []string) 
 		Indices:       allIndexChecksums,
 	}
 
-	releaseData := debian.GenerateRelease(manifest)
-	releasePath := path.Join("dists", p.cfg.Codename, "Release")
-
-	slog.Info("Phase 3: Publishing Release manifest", "path", releasePath)
-	if err := p.storage.PutBytes(ctx, releasePath, releaseData, "text/plain"); err != nil {
-		return fmt.Errorf("phase 3: failed uploading Release: %w", err)
-	}
-
-	// GPG Signing (Dual manifest: InRelease + Release.gpg)
-	if p.signer != nil && p.cfg.Sign {
-		slog.Info("Phase 3: Signing Release manifest with GPG")
-
-		// 1. Detached signature (Release.gpg)
-		sigData, err := p.signer.SignDetached(ctx, releaseData)
-		if err != nil {
-			return fmt.Errorf("failed creating detached Release.gpg signature: %w", err)
-		}
-		gpgPath := path.Join("dists", p.cfg.Codename, "Release.gpg")
-		if err := p.storage.PutBytes(ctx, gpgPath, sigData, "application/pgp-signature"); err != nil {
-			return fmt.Errorf("failed uploading Release.gpg: %w", err)
-		}
-
-		// 2. Inline clearsigned (InRelease)
-		inReleaseData, err := p.signer.SignClear(ctx, releaseData)
-		if err != nil {
-			return fmt.Errorf("failed creating inline InRelease signature: %w", err)
-		}
-		inReleasePath := path.Join("dists", p.cfg.Codename, "InRelease")
-		if err := p.storage.PutBytes(ctx, inReleasePath, inReleaseData, "text/plain"); err != nil {
-			return fmt.Errorf("failed uploading InRelease: %w", err)
-		}
+	if err := publishReleaseManifest(ctx, p.storage, p.signer, p.cfg.Sign, p.cfg.Codename, manifest); err != nil {
+		return err
 	}
 
 	slog.Info("Repository publishing completed successfully!", "codename", p.cfg.Codename, "packages", len(candidates))

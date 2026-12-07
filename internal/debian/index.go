@@ -93,6 +93,28 @@ func (idx *Index) Remove(pkgName, version string) bool {
 	return removed
 }
 
+// Find locates a package stanza by name and optional version.
+// If version is empty, returns the stanza with the highest Debian version (deb-version(7)).
+// Returns nil if no matching package stanza is found.
+func (idx *Index) Find(pkgName, version string) *PackageStanza {
+	var best *PackageStanza
+	for _, existing := range idx.Packages {
+		if existing.Package != pkgName {
+			continue
+		}
+		if version != "" {
+			if existing.Version == version {
+				return existing
+			}
+			continue
+		}
+		if best == nil || CompareVersions(existing.Version, best.Version) > 0 {
+			best = existing
+		}
+	}
+	return best
+}
+
 // Sort sorts the packages in the index alphabetically by Package name, then descending by Debian Version (latest first), then ascending by Architecture.
 func (idx *Index) Sort() {
 	slices.SortFunc(idx.Packages, func(a, b *PackageStanza) int {
