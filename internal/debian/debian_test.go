@@ -333,3 +333,75 @@ func TestParseDebReaderStreaming(t *testing.T) {
 		t.Errorf("SHA512 = %s, want %s", pkg.SHA512, expectedSHA512)
 	}
 }
+
+func TestIndexFind(t *testing.T) {
+	idx := NewIndex()
+	stanzas := []*PackageStanza{
+		{
+			Package:      "my-app",
+			Version:      "1.2.0",
+			Architecture: "amd64",
+			Filename:     "pool/main/m/my-app/my-app_1.2.0_amd64.deb",
+		},
+		{
+			Package:      "my-app",
+			Version:      "1.10.0~rc1",
+			Architecture: "amd64",
+			Filename:     "pool/main/m/my-app/my-app_1.10.0~rc1_amd64.deb",
+		},
+		{
+			Package:      "my-app",
+			Version:      "1.10.0",
+			Architecture: "amd64",
+			Filename:     "pool/main/m/my-app/my-app_1.10.0_amd64.deb",
+		},
+		{
+			Package:      "other-app",
+			Version:      "1:1.0.0",
+			Architecture: "amd64",
+			Filename:     "pool/main/o/other-app/other-app_1:1.0.0_amd64.deb",
+		},
+		{
+			Package:      "other-app",
+			Version:      "2.0.0",
+			Architecture: "amd64",
+			Filename:     "pool/main/o/other-app/other-app_2.0.0_amd64.deb",
+		},
+	}
+	for _, s := range stanzas {
+		idx.AddOrUpdate(s, true)
+	}
+
+	tests := []struct {
+		name        string
+		pkgName     string
+		version     string
+		wantVersion string
+		wantNil     bool
+	}{
+		{name: "latest version uses deb-version ordering", pkgName: "my-app", version: "", wantVersion: "1.10.0"},
+		{name: "latest version respects epoch", pkgName: "other-app", version: "", wantVersion: "1:1.0.0"},
+		{name: "exact version match", pkgName: "my-app", version: "1.2.0", wantVersion: "1.2.0"},
+		{name: "exact prerelease match", pkgName: "my-app", version: "1.10.0~rc1", wantVersion: "1.10.0~rc1"},
+		{name: "missing version returns nil", pkgName: "my-app", version: "9.9.9", wantNil: true},
+		{name: "missing package returns nil", pkgName: "does-not-exist", version: "", wantNil: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := idx.Find(tt.pkgName, tt.version)
+			if tt.wantNil {
+				if got != nil {
+					t.Fatalf("Find(%q, %q) = %+v, want nil", tt.pkgName, tt.version, got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatalf("Find(%q, %q) = nil, want version %q", tt.pkgName, tt.version, tt.wantVersion)
+			}
+			if got.Version != tt.wantVersion {
+				t.Errorf("Find(%q, %q).Version = %q, want %q", tt.pkgName, tt.version, got.Version, tt.wantVersion)
+			}
+		})
+	}
+}
