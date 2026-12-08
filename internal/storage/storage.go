@@ -23,6 +23,9 @@ type StorageBackend interface {
 	// Exists checks if an object exists.
 	Exists(ctx context.Context, path string) (bool, error)
 
+	// Size returns the byte size of an object. Returns ErrNotFound if it does not exist.
+	Size(ctx context.Context, path string) (int64, error)
+
 	// List returns relative object paths matching a prefix.
 	List(ctx context.Context, prefix string) ([]string, error)
 

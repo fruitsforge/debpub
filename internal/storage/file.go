@@ -116,6 +116,20 @@ func (f *FileBackend) Exists(ctx context.Context, path string) (bool, error) {
 	return false, err
 }
 
+// Size returns the byte size of an object in local filesystem storage.
+func (f *FileBackend) Size(ctx context.Context, path string) (int64, error) {
+	fullPath := f.resolve(path)
+	logging.Trace(ctx, "file storage size", "path", path, "fullPath", fullPath)
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, ErrNotFound
+		}
+		return 0, fmt.Errorf("file storage size: %w", err)
+	}
+	return info.Size(), nil
+}
+
 // List returns relative object paths matching a prefix.
 func (f *FileBackend) List(ctx context.Context, prefix string) ([]string, error) {
 	searchDir := f.resolve(prefix)
