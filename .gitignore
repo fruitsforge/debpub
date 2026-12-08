@@ -22,3 +22,6 @@ doc/ai/
 # IDE files
 .idea/
 *.iml
+
+# agents
+/skills/
