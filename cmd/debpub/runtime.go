@@ -88,6 +88,34 @@ func normalizeAndLogConfig(cmd *cobra.Command, cfg *config.Config) {
 	)
 }
 
+func normalizeReadOnlyConfig(cfg *config.Config) {
+	if cfg.Storage == "sftp" && cfg.SFTPUser == "" {
+		if u := os.Getenv("USER"); u != "" {
+			cfg.SFTPUser = u
+			slog.Debug("SFTP user not specified; defaulting to current system user", "user", cfg.SFTPUser)
+		}
+	}
+
+	slog.Debug("Resolved read-only query configuration",
+		"storage", cfg.Storage,
+		"codename", cfg.Codename,
+		"component", cfg.Component,
+		"localDir", cfg.LocalDir,
+		"bucket", cfg.Bucket,
+		"prefix", cfg.Prefix,
+		"s3Endpoint", cfg.S3Endpoint,
+		"s3Region", cfg.S3Region,
+		"s3Profile", cfg.S3Profile,
+		"s3ForcePathStyle", cfg.S3ForcePathStyle,
+		"sftpHost", cfg.SFTPHost,
+		"sftpPort", cfg.SFTPPort,
+		"sftpUser", cfg.SFTPUser,
+		"sftpHasKey", cfg.SFTPKeyPath != "",
+		"sftpHasPassword", cfg.SFTPPassword != "",
+		"verbosity", verbosity,
+	)
+}
+
 func buildStorageBackend(ctx context.Context) (storage.StorageBackend, error) {
 	switch cfg.Storage {
 	case "file":

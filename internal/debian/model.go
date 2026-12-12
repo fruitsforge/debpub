@@ -44,25 +44,25 @@ func (p *Paragraph) Get(key string) string {
 
 // PackageControl holds the parsed binary control file specification (deb-control(5)).
 type PackageControl struct {
-	Package       string            `deb822:"Package"`
-	Version       string            `deb822:"Version"`
-	Architecture  string            `deb822:"Architecture"`
-	Maintainer    string            `deb822:"Maintainer"`
-	InstalledSize int64             `deb822:"Installed-Size,omitempty"`
-	Section       string            `deb822:"Section,omitempty"`
-	Priority      string            `deb822:"Priority,omitempty"`
-	Essential     string            `deb822:"Essential,omitempty"`
-	Depends       string            `deb822:"Depends,omitempty"`
-	PreDepends    string            `deb822:"Pre-Depends,omitempty"`
-	Recommends    string            `deb822:"Recommends,omitempty"`
-	Suggests      string            `deb822:"Suggests,omitempty"`
-	Conflicts     string            `deb822:"Conflicts,omitempty"`
-	Breaks        string            `deb822:"Breaks,omitempty"`
-	Replaces      string            `deb822:"Replaces,omitempty"`
-	Provides      string            `deb822:"Provides,omitempty"`
-	Description   string            `deb822:"Description"`
-	Homepage      string            `deb822:"Homepage,omitempty"`
-	CustomFields  map[string]string `deb822:",extra"` // Preserves custom/vendor X-* fields
+	Package       string            `deb822:"Package" json:"package"`
+	Version       string            `deb822:"Version" json:"version"`
+	Architecture  string            `deb822:"Architecture" json:"architecture"`
+	Maintainer    string            `deb822:"Maintainer" json:"maintainer"`
+	InstalledSize int64             `deb822:"Installed-Size,omitempty" json:"installed_size,omitempty"`
+	Section       string            `deb822:"Section,omitempty" json:"section,omitempty"`
+	Priority      string            `deb822:"Priority,omitempty" json:"priority,omitempty"`
+	Essential     string            `deb822:"Essential,omitempty" json:"essential,omitempty"`
+	Depends       string            `deb822:"Depends,omitempty" json:"depends,omitempty"`
+	PreDepends    string            `deb822:"Pre-Depends,omitempty" json:"pre_depends,omitempty"`
+	Recommends    string            `deb822:"Recommends,omitempty" json:"recommends,omitempty"`
+	Suggests      string            `deb822:"Suggests,omitempty" json:"suggests,omitempty"`
+	Conflicts     string            `deb822:"Conflicts,omitempty" json:"conflicts,omitempty"`
+	Breaks        string            `deb822:"Breaks,omitempty" json:"breaks,omitempty"`
+	Replaces      string            `deb822:"Replaces,omitempty" json:"replaces,omitempty"`
+	Provides      string            `deb822:"Provides,omitempty" json:"provides,omitempty"`
+	Description   string            `deb822:"Description" json:"description"`
+	Homepage      string            `deb822:"Homepage,omitempty" json:"homepage,omitempty"`
+	CustomFields  map[string]string `deb822:",extra" json:"custom_fields,omitempty"` // Preserves custom/vendor X-* fields
 }
 
 // PackageStanza represents a complete entry in a Debian Packages index file.
@@ -70,12 +70,12 @@ type PackageStanza struct {
 	PackageControl
 
 	// Repository-managed fields (added during repository indexing)
-	Filename string `deb822:"Filename"`
-	Size     int64  `deb822:"Size"`
-	SHA256   string `deb822:"SHA256"`
-	SHA512   string `deb822:"SHA512,omitempty"`
-	SHA1     string `deb822:"SHA1,omitempty"`
-	MD5sum   string `deb822:"MD5sum,omitempty"`
+	Filename string `deb822:"Filename" json:"filename"`
+	Size     int64  `deb822:"Size" json:"size"`
+	SHA256   string `deb822:"SHA256" json:"sha256"`
+	SHA512   string `deb822:"SHA512,omitempty" json:"sha512,omitempty"`
+	SHA1     string `deb822:"SHA1,omitempty" json:"sha1,omitempty"`
+	MD5sum   string `deb822:"MD5sum,omitempty" json:"md5sum,omitempty"`
 }
 
 // IndexChecksum holds a file record in the Release manifest checksum tables.
