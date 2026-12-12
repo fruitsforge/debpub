@@ -83,3 +83,54 @@ debpub serve [flags]
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
 | `--sftp-password` | | string | | SFTP password |
+
+---
+
+## 3. `debpub validate` (alias: `verify`)
+
+Inspects the Debian repository metadata and binary payloads on the configured storage backend (`s3`, `sftp`, or `file`) and verifies `Release` / `InRelease` manifests, GPG signatures, `Packages*` index checksums (`MD5Sum`, `SHA1`, `SHA256`, `SHA512`), and referenced `.deb` files in `pool/`.
+
+Exits with code `0` when the repository is valid and non-zero (`1`) on any integrity or signature failure.
+
+### Usage
+```bash
+debpub validate [flags]
+debpub verify [flags]
+```
+
+### Examples
+```bash
+# Shallow validation (verifies Release checksums + pool file existence and sizes)
+debpub validate --dir /var/www/repos/apt -c bookworm
+
+# Deep validation with GPG signature verification against a public keyring
+debpub validate --storage s3 -b my-debian-repo -c bookworm --deep --verify-signature --keyring pubkey.asc
+
+# Machine-readable JSON report across all discovered distributions
+debpub verify --config debpub.json --json
+```
+
+### Flags Specification
+
+| Flag | Shorthand | Type | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `--deep` | | boolean | `false` | Stream every `.deb` file in `pool/` and verify `Size`, `MD5sum`, `SHA1`, `SHA256`, and `SHA512` (default checks existence and size only) |
+| `--verify-signature` | | boolean | `false` | Require and verify GPG signatures (`Release.gpg` / `InRelease`) against GPG keyring |
+| `--keyring` | | string | `""` | Public keyring file (`.gpg` or `.asc`) for GPG signature validation (auto-enables signature verification) |
+| `--json` | | boolean | `false` | Output validation report in machine-readable JSON format |
+| `--config` | | string | | Path to `debpub.json` configuration file |
+| `--verbose` | `-v` | count | `0` | Increase logging verbosity (`-v` debug, `-vv` trace, `-vvv` SDK/transport diagnostics) |
+| `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`) |
+| `--codename` | `-c` | string | `""` | Distribution codename (auto-discovers all codenames under `dists/` if omitted) |
+| `--dir` | | string | `.` | Local repository root directory (for `file` storage) |
+| `--bucket` | `-b` | string | | S3 bucket name (for `s3` storage) |
+| `--prefix` | | string | `""` | S3 or remote directory path prefix |
+| `--s3-profile` | | string | | AWS profile name for S3 credentials |
+| `--s3-region` | | string | | AWS region for S3 bucket |
+| `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
+| `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs |
+| `--sftp-host` | | string | | SFTP server hostname or IP address |
+| `--sftp-port` | | int | `22` | SFTP port |
+| `--sftp-user` | | string | `$USER` | SFTP username |
+| `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-password` | | string | | SFTP password |

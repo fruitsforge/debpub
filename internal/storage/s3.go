@@ -142,6 +142,30 @@ func (s *S3Backend) Exists(ctx context.Context, path string) (bool, error) {
 	return false, fmt.Errorf("s3 exists head: %w", err)
 }
 
+// Size returns the byte size of an object in AWS S3 storage via HeadObject.
+func (s *S3Backend) Size(ctx context.Context, path string) (int64, error) {
+	key := s.key(path)
+	logging.Trace(ctx, "s3 storage size", "bucket", s.bucket, "key", key)
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(key),
+	})
+	if err == nil {
+		return aws.ToInt64(out.ContentLength), nil
+	}
+
+	var respErr *awshttp.ResponseError
+	if errors.As(err, &respErr) && respErr.HTTPStatusCode() == 404 {
+		return 0, ErrNotFound
+	}
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) && (apiErr.ErrorCode() == "NotFound" || apiErr.ErrorCode() == "NoSuchKey") {
+		return 0, ErrNotFound
+	}
+
+	return 0, fmt.Errorf("s3 size head: %w", err)
+}
+
 // List returns relative object paths matching a prefix in AWS S3 storage.
 func (s *S3Backend) List(ctx context.Context, prefix string) ([]string, error) {
 	fullPrefix := s.key(prefix)

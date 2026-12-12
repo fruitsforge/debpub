@@ -199,6 +199,20 @@ func (s *SFTPBackend) Exists(ctx context.Context, filePath string) (bool, error)
 	return false, err
 }
 
+// Size returns the byte size of an object on SFTP storage.
+func (s *SFTPBackend) Size(ctx context.Context, filePath string) (int64, error) {
+	fullPath := s.resolve(filePath)
+	logging.Trace(ctx, "sftp storage size", "path", filePath, "fullPath", fullPath)
+	info, err := s.sftpClient.Stat(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, ErrNotFound
+		}
+		return 0, fmt.Errorf("sftp size: %w", err)
+	}
+	return info.Size(), nil
+}
+
 // List returns relative object paths matching a prefix on SFTP storage.
 func (s *SFTPBackend) List(ctx context.Context, prefix string) ([]string, error) {
 	fullPrefix := s.resolve(prefix)

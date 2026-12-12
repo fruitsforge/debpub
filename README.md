@@ -26,6 +26,7 @@ Managing Debian repositories in modern CI/CD pipelines (such as **GitHub Actions
 - 📦 **Modern Compression**: Native streaming generation and decompression of `Packages`, `Packages.gz`, **`Packages.bz2`**, and `Packages.xz`.
 - 🌐 **Multi-Storage Protocols**: First-class support for **AWS S3** (and S3-compatible endpoints like MinIO, Ceph, Cloudflare R2), **SFTP** (SSH key authentication for Linux servers), and **Local Filesystem** (`file://`).
 - 🖥️ **Embedded Repository Browser & REST API (`debpub serve`)**: Zero-dependency web server and interactive UI to browse packages, inspect metadata, filter versions, and sync indexes.
+- ✅ **Repository Integrity Validation (`debpub validate`)**: Verify `Release`/`InRelease` manifests, GPG signatures (`--verify-signature`, `--keyring`), compressed index checksums, and `pool/` binaries (`--deep`, `--json`).
 - ⚡ **Zero Runtime Dependencies**: A single self-contained static binary (< 20 MB). Runs cleanly in `scratch`, `alpine`, or minimal CI containers without external runtimes.
 
 ---
@@ -97,7 +98,7 @@ For complete configuration options, advanced recipes, and command references:
 - ⚙️ **[Configuration Specification](doc/configuration.md)**  
   Annotated `debpub.json` schema, layered configuration precedence (CLI flags > Config file > Environment variables > Built-in defaults), and smart auto-detection rules.
 - 📋 **[Command & Flag Reference](doc/reference.md)**  
-  Full flag tables for `debpub publish` and `debpub serve`, along with REST API endpoint specifications.
+  Full flag tables for `debpub publish`, `debpub serve`, and `debpub validate`, along with REST API endpoint specifications.
 - 🛠️ **[Developer & Contributor Guide](DEVELOPMENT.md)**  
   Building from source, running tests with race detector (`-race`), and using the Docker Compose test harness (MinIO + SFTP).
 

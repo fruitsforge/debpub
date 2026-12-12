@@ -76,3 +76,53 @@ func TestFileBackendCRUDAndLock(t *testing.T) {
 		t.Fatalf("deleted lock still exists")
 	}
 }
+
+func TestFileBackendSize(t *testing.T) {
+	tempDir := t.TempDir()
+	backend, err := NewFileBackend(tempDir)
+	if err != nil {
+		t.Fatalf("failed to create FileBackend: %v", err)
+	}
+
+	ctx := context.Background()
+	payload := []byte("0123456789abcdef")
+	if err := backend.PutBytes(ctx, "pool/main/a/app/app_1.0_amd64.deb", payload, "application/octet-stream"); err != nil {
+		t.Fatalf("PutBytes failed: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		path    string
+		want    int64
+		wantErr error
+	}{
+		{
+			name: "existing file returns exact byte size",
+			path: "pool/main/a/app/app_1.0_amd64.deb",
+			want: int64(len(payload)),
+		},
+		{
+			name:    "missing file returns ErrNotFound",
+			path:    "pool/main/a/app/missing.deb",
+			wantErr: ErrNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := backend.Size(ctx, tt.path)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("Size(%q) error = %v, want %v", tt.path, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Size(%q) unexpected error: %v", tt.path, err)
+			}
+			if got != tt.want {
+				t.Errorf("Size(%q) = %d, want %d", tt.path, got, tt.want)
+			}
+		})
+	}
+}

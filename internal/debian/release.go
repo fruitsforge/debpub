@@ -1,10 +1,13 @@
 package debian
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -91,6 +94,138 @@ func GenerateRelease(m *ReleaseManifest) []byte {
 	}
 
 	return buf.Bytes()
+}
+
+// ParseRelease parses a plain Release or OpenPGP clearsigned InRelease manifest.
+func ParseRelease(data []byte) (*ReleaseManifest, error) {
+	plain := stripPGPClearsign(data)
+	if len(bytes.TrimSpace(plain)) == 0 {
+		return nil, errors.New("debian: empty Release manifest")
+	}
+
+	paras, err := ParseParagraphs(bytes.NewReader(plain))
+	if err != nil {
+		return nil, fmt.Errorf("debian: failed parsing Release manifest: %w", err)
+	}
+	if len(paras) == 0 {
+		return nil, errors.New("debian: no paragraphs found in Release manifest")
+	}
+
+	p := paras[0]
+	manifest := &ReleaseManifest{
+		Origin:      p.Get("Origin"),
+		Label:       p.Get("Label"),
+		Suite:       p.Get("Suite"),
+		Codename:    p.Get("Codename"),
+		Date:        p.Get("Date"),
+		ValidUntil:  p.Get("Valid-Until"),
+		Description: p.Get("Description"),
+	}
+	if archs := p.Get("Architectures"); archs != "" {
+		manifest.Architectures = strings.Fields(archs)
+	}
+	if comps := p.Get("Components"); comps != "" {
+		manifest.Components = strings.Fields(comps)
+	}
+
+	byPath := make(map[string]*IndexChecksum)
+	tables := []struct {
+		field string
+		set   func(c *IndexChecksum, digest string)
+	}{
+		{field: "MD5Sum", set: func(c *IndexChecksum, d string) { c.MD5 = d }},
+		{field: "SHA1", set: func(c *IndexChecksum, d string) { c.SHA1 = d }},
+		{field: "SHA256", set: func(c *IndexChecksum, d string) { c.SHA256 = d }},
+		{field: "SHA512", set: func(c *IndexChecksum, d string) { c.SHA512 = d }},
+	}
+
+	for _, tbl := range tables {
+		raw := p.Get(tbl.field)
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		for line := range strings.SplitSeq(raw, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			fields := strings.Fields(trimmed)
+			if len(fields) != 3 {
+				return nil, fmt.Errorf("debian: malformed %s entry %q in Release manifest", tbl.field, trimmed)
+			}
+			digest, sizeStr, relPath := fields[0], fields[1], fields[2]
+			sz, err := strconv.ParseInt(sizeStr, 10, 64)
+			if err != nil || sz < 0 {
+				return nil, fmt.Errorf("debian: invalid size %q for %s in %s table", sizeStr, relPath, tbl.field)
+			}
+
+			entry, ok := byPath[relPath]
+			if !ok {
+				entry = &IndexChecksum{Path: relPath, Size: sz}
+				byPath[relPath] = entry
+			} else if entry.Size != sz {
+				return nil, fmt.Errorf("debian: inconsistent size for %s in %s table (%d vs %d)", relPath, tbl.field, sz, entry.Size)
+			}
+			tbl.set(entry, digest)
+		}
+	}
+
+	manifest.Indices = make([]IndexChecksum, 0, len(byPath))
+	for _, entry := range byPath {
+		manifest.Indices = append(manifest.Indices, *entry)
+	}
+	slices.SortFunc(manifest.Indices, func(a, b IndexChecksum) int {
+		return cmp.Compare(a.Path, b.Path)
+	})
+
+	return manifest, nil
+}
+
+// stripPGPClearsign extracts the signed body from an OpenPGP clearsigned message (RFC 4880 §7).
+// If data is not clearsigned, it is returned unchanged.
+func stripPGPClearsign(data []byte) []byte {
+	const beginHeader = "-----BEGIN PGP SIGNED MESSAGE-----"
+	const beginSig = "-----BEGIN PGP SIGNATURE-----"
+
+	if !bytes.Contains(data, []byte(beginHeader)) {
+		return data
+	}
+
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	buf := make([]byte, 64*1024)
+	scanner.Buffer(buf, 16*1024*1024)
+
+	var out bytes.Buffer
+	const (
+		stateSeekHeader = iota
+		stateSkipArmorHeaders
+		stateBody
+	)
+	state := stateSeekHeader
+
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		switch state {
+		case stateSeekHeader:
+			if strings.TrimSpace(line) == beginHeader {
+				state = stateSkipArmorHeaders
+			}
+		case stateSkipArmorHeaders:
+			if strings.TrimSpace(line) == "" {
+				state = stateBody
+			}
+		case stateBody:
+			if strings.TrimSpace(line) == beginSig {
+				return out.Bytes()
+			}
+			// RFC 4880 §7.1 dash-escaped text
+			line = strings.TrimPrefix(line, "- ")
+			out.WriteString(line)
+			out.WriteByte('\n')
+		}
+	}
+
+	return out.Bytes()
 }
 
 func dedupeStrings(s []string) []string {
