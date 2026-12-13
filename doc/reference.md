@@ -134,3 +134,75 @@ debpub verify --config debpub.json --json
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
 | `--sftp-password` | | string | | SFTP password |
+
+---
+
+## 4. `debpub download` (aliases: `pull`, `get`)
+
+Downloads raw `.deb`, `.udeb`, and `.ddeb` packages and/or complete directory trees directly from configured storage (`s3`, `sftp`, or `file`) to a local destination directory without depending on the integrity of the `Packages` index.
+
+Downloads are streamed atomically via temporary files (`.debpub-dl-*`) so partial or corrupted transfers are automatically cleaned up and never replace valid destination files.
+
+### Target Gathering Modes
+- **Default (Pool scan)**: Enumerates all `.deb`, `.udeb`, and `.ddeb` files under `pool/`.
+- **`--all`**: Downloads every file under the repository prefix, including `dists/` and metadata (ideal for cold backups).
+- **`--from-index`**: Parses `Packages` indices (with `.gz`/`.bz2`/`.xz` fallback) for `--codename`/`--component` and downloads only referenced packages.
+- **`--include` / `--exclude`**: Composable Go regular expression filters applied across any gathering mode.
+
+### Usage
+```bash
+debpub download [flags] [dest]
+debpub pull [flags] [dest]
+debpub get [flags] [dest]
+```
+
+### Examples
+```bash
+# Default pool scan preserving pool/ directory hierarchy
+debpub download --storage s3 -b my-debian-repo --dest ./local-pool
+
+# Positional destination with flat layout and 8 concurrent workers
+debpub pull --storage s3 -b my-debian-repo ./flat-debs --flatten --concurrency 8
+
+# Cold backup of entire repository tree (pool/ + dists/)
+debpub get --config debpub.json --all --dest ./cold-backup
+
+# Download and verify only packages referenced in bookworm/main Packages index
+debpub download --dir /var/www/repos/apt -c bookworm -m main --from-index --verify --dest ./verified
+
+# Filter using Go regular expressions (include amd64 .deb files, exclude debug symbols)
+debpub download --dir /var/www/repos/apt --include 'amd64\.deb$' --exclude 'dbgsym' --dest ./amd64 --json
+```
+
+### Flags Specification
+
+| Flag | Shorthand | Type | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `--dest` | | string | *(Required unless positional)* | Local destination directory (may also be passed as positional `[dest]`) |
+| `--all` | | boolean | `false` | Download entire repository tree including `dists/` and metadata (mutually exclusive with `--from-index` and `--flatten`) |
+| `--from-index` | | boolean | `false` | Parse `Packages` index and download only referenced packages for `--codename`/`--component` |
+| `--include` | | string | `""` | Include only files whose remote path matches this Go regular expression |
+| `--exclude` | | string | `""` | Exclude files whose remote path matches this Go regular expression |
+| `--skip-existing` | | boolean | `true` | Skip files that already exist locally (ignored when `--overwrite` is set; with `--verify`, corrupt local files are re-downloaded) |
+| `--overwrite` | | boolean | `false` | Overwrite existing files locally |
+| `--flatten` | | boolean | `false` | Save all downloaded packages directly into the destination root instead of preserving `pool/` hierarchy |
+| `--verify` | | boolean | `false` | Verify `Size`, `MD5sum`, `SHA1`, `SHA256`, and `SHA512` checksums on download when index metadata is available |
+| `--concurrency` | | int | `4` | Number of concurrent file download workers |
+| `--json` | | boolean | `false` | Output download summary report in machine-readable JSON format |
+| `--config` | | string | | Path to `debpub.json` configuration file |
+| `--verbose` | `-v` | count | `0` | Increase logging verbosity (`-v` debug, `-vv` trace with source locations, `-vvv` SDK/transport diagnostics) |
+| `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`) |
+| `--codename` | `-c` | string | `""` | Distribution codename (required for `--from-index`; scopes `--verify` index lookup) |
+| `--component` | `-m` | string | `main` | Repository component (used with `--from-index`) |
+| `--dir` | | string | `.` | Local repository root directory (for `file` storage) |
+| `--bucket` | `-b` | string | | S3 bucket name (for `s3` storage) |
+| `--prefix` | | string | `""` | S3 or remote directory path prefix |
+| `--s3-profile` | | string | | AWS profile name for S3 credentials |
+| `--s3-region` | | string | | AWS region for S3 bucket |
+| `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
+| `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs |
+| `--sftp-host` | | string | | SFTP server hostname or IP address |
+| `--sftp-port` | | int | `22` | SFTP port |
+| `--sftp-user` | | string | `$USER` | SFTP username |
+| `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-password` | | string | | SFTP password |

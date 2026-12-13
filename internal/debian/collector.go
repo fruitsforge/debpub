@@ -43,7 +43,7 @@ func CollectDebFiles(patternsOrPaths []string) ([]string, error) {
 				if err != nil || fi.IsDir() {
 					continue
 				}
-				if isDebPackageFile(match) {
+				if IsDebPackageFile(match) {
 					cleanPath := filepath.Clean(match)
 					if !seen[cleanPath] {
 						seen[cleanPath] = true
@@ -78,7 +78,7 @@ func CollectDebFiles(patternsOrPaths []string) ([]string, error) {
 				if d.IsDir() {
 					return nil
 				}
-				if isDebPackageFile(p) {
+				if IsDebPackageFile(p) {
 					cleanPath := filepath.Clean(p)
 					if !seen[cleanPath] {
 						seen[cleanPath] = true
@@ -98,7 +98,7 @@ func CollectDebFiles(patternsOrPaths []string) ([]string, error) {
 		}
 
 		// Regular file: verify it is a debian package
-		if !isDebPackageFile(input) {
+		if !IsDebPackageFile(input) {
 			return nil, fmt.Errorf("file is not a Debian package (.deb, .udeb, .ddeb): %s", input)
 		}
 
@@ -122,8 +122,8 @@ func hasGlobMeta(path string) bool {
 	return strings.ContainsAny(path, "*?[")
 }
 
-// isDebPackageFile returns true if the filename has a supported Debian binary package extension.
-func isDebPackageFile(name string) bool {
+// IsDebPackageFile returns true if the filename has a supported Debian binary package extension.
+func IsDebPackageFile(name string) bool {
 	lower := strings.ToLower(name)
 	return strings.HasSuffix(lower, ".deb") ||
 		strings.HasSuffix(lower, ".udeb") ||

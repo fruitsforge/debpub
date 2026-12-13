@@ -24,6 +24,11 @@ This guide provides practical examples, common usage patterns, and advanced reci
   - [Remote SFTP Repository](#remote-sftp-repository)
   - [Custom HTTPS / TLS Termination](#custom-https--tls-termination)
   - [REST API Endpoints](#rest-api-endpoints)
+- [7. Downloading Packages & Cold Backups (`debpub download`)](#7-downloading-packages--cold-backups-debpub-download)
+  - [Pool Scan (Index-Independent Recovery)](#pool-scan-index-independent-recovery)
+  - [Full Repository Cold Backup (`--all`)](#full-repository-cold-backup---all)
+  - [Index-Scoped Verified Download (`--from-index --verify`)](#index-scoped-verified-download---from-index---verify)
+  - [Regex Filtering & Flat Export (`--include`, `--exclude`, `--flatten`)](#regex-filtering--flat-export---include---exclude---flatten)
 
 ---
 
@@ -224,3 +229,64 @@ The embedded daemon exposes REST API endpoints for automation and tooling:
 | `/api/packages?codename=<name>&component=<comp>&arch=<arch>&q=<search>` | `GET` | Lists package cards with all available versions. |
 | `/api/packages/{name}?codename=<name>&component=<comp>&version=<ver>` | `GET` | Returns complete Debian control paragraph for a package. |
 | `/api/fetch?codename=<name>&component=<comp>` | `POST` | Triggers an in-memory re-sync and auto-discovery of remote indexes. |
+
+---
+
+## 7. Downloading Packages & Cold Backups (`debpub download`)
+
+Use `debpub download` (or its aliases `debpub pull` and `debpub get`) to pull raw packages or full repository trees directly from S3, SFTP, or local storage. Because the default mode scans `pool/` directly, it works even when `Packages` or `Release` indices are missing or corrupted.
+
+### Pool Scan (Index-Independent Recovery)
+
+Gather all `.deb`, `.udeb`, and `.ddeb` packages from `pool/` while preserving the remote directory hierarchy—ideal for rebuilding an index from scratch locally:
+
+```bash
+debpub download \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --dest ./recovery-pool \
+  --concurrency 8
+```
+
+### Full Repository Cold Backup (`--all`)
+
+Mirror the entire repository tree (including `dists/`, `Release`, `InRelease`, `Release.gpg`, and `pool/`) into a local backup directory:
+
+```bash
+debpub get \
+  --config debpub.json \
+  --all \
+  --dest ./cold-backup
+```
+
+### Index-Scoped Verified Download (`--from-index --verify`)
+
+Download only the packages referenced by a specific distribution's `Packages` index and verify their cryptographic checksums (`MD5sum`, `SHA1`, `SHA256`, `SHA512`) and byte sizes on the fly:
+
+```bash
+debpub download \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --codename bookworm \
+  --component main \
+  --from-index \
+  --verify \
+  --dest ./bookworm-verified
+```
+
+> [!TIP]
+> By default, `--skip-existing` is enabled so interrupted runs resume cleanly. When combined with `--verify`, any existing local file whose checksum does not match the index is automatically re-downloaded. Pass `--overwrite` to force re-downloading all files.
+
+### Regex Filtering & Flat Export (`--include`, `--exclude`, `--flatten`)
+
+Combine Go regular expressions with `--flatten` to extract a specific subset of packages into a single directory:
+
+```bash
+debpub pull \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --include 'amd64\.deb$' \
+  --exclude 'dbgsym' \
+  --flatten \
+  ./amd64-packages
+```
