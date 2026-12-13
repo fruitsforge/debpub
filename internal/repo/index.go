@@ -20,6 +20,7 @@ import (
 	"github.com/ulikunitz/xz"
 
 	"debpub/internal/compress"
+	"debpub/internal/config"
 	"debpub/internal/debian"
 	"debpub/internal/storage"
 )
@@ -241,4 +242,113 @@ func checksumStoredFile(ctx context.Context, backend storage.StorageBackend, sto
 		SHA256: sums.sha256,
 		SHA512: sums.sha512,
 	}, nil
+}
+
+// updateIndicesAndRelease merges stanzas into per-architecture Packages indices, uploads all
+// compressed variants, preserves untouched existing indices under dists/<codename>, and publishes
+// (and optionally GPG-signs) the Release manifest.
+func updateIndicesAndRelease(
+	ctx context.Context,
+	cfg *config.Config,
+	backend storage.StorageBackend,
+	signer debian.Signer,
+	stanzas []*debian.PackageStanza,
+) error {
+	component := cfg.Component
+	if component == "" {
+		component = config.DefaultComponent
+	}
+
+	sorted := slices.Clone(stanzas)
+	sortStanzasAscending(sorted)
+
+	archGroups := make(map[string][]*debian.PackageStanza)
+	for _, s := range sorted {
+		archGroups[s.Architecture] = append(archGroups[s.Architecture], s)
+	}
+
+	sortedArchs := make([]string, 0, len(archGroups))
+	for arch := range archGroups {
+		sortedArchs = append(sortedArchs, arch)
+	}
+	slices.Sort(sortedArchs)
+
+	updatedRelPaths := make(map[string]bool)
+	var allIndexChecksums []debian.IndexChecksum
+	allArchs := make([]string, 0, len(sortedArchs))
+	allComponents := []string{component}
+
+	for _, arch := range sortedArchs {
+		allArchs = append(allArchs, arch)
+		indexPath := path.Join("dists", cfg.Codename, component, "binary-"+arch, "Packages")
+
+		index, err := readPackagesIndex(ctx, backend, indexPath)
+		if err != nil {
+			if !errors.Is(err, storage.ErrNotFound) {
+				return fmt.Errorf("phase 2: error reading existing index %s: %w", indexPath, err)
+			}
+			slog.DebugContext(ctx, "No existing Packages index found; initializing new index", "path", indexPath, "arch", arch)
+			index = debian.NewIndex()
+		} else {
+			slog.DebugContext(ctx, "Loaded existing Packages index", "path", indexPath, "arch", arch, "existingPackages", len(index.Packages))
+		}
+
+		for _, s := range archGroups[arch] {
+			slog.DebugContext(ctx, "Merging package stanza into index",
+				"package", s.Package,
+				"version", s.Version,
+				"arch", s.Architecture,
+				"preserveVersions", cfg.PreserveVersions,
+			)
+			index.AddOrUpdate(s, cfg.PreserveVersions)
+		}
+
+		checksums, err := uploadCompressedIndex(ctx, backend, cfg.Codename, component, arch, index)
+		if err != nil {
+			return fmt.Errorf("phase 2: %w", err)
+		}
+		for _, cs := range checksums {
+			updatedRelPaths[cs.Path] = true
+			allIndexChecksums = append(allIndexChecksums, cs)
+		}
+	}
+
+	// Preserve any pre-existing untouched indices under dists/<codename> in the Release manifest.
+	existingChecksums, existingArchs, existingComps, err := collectExistingDistIndices(ctx, backend, cfg.Codename, updatedRelPaths)
+	if err != nil {
+		return fmt.Errorf("phase 2: failed scanning existing dist indices: %w", err)
+	}
+	allIndexChecksums = append(allIndexChecksums, existingChecksums...)
+	for _, a := range existingArchs {
+		if !slices.Contains(allArchs, a) {
+			allArchs = append(allArchs, a)
+		}
+	}
+	for _, a := range cfg.Architectures {
+		if !slices.Contains(allArchs, a) {
+			allArchs = append(allArchs, a)
+		}
+	}
+	for _, comp := range existingComps {
+		if !slices.Contains(allComponents, comp) {
+			allComponents = append(allComponents, comp)
+		}
+	}
+
+	suite := cfg.Suite
+	if suite == "" {
+		suite = cfg.Codename
+	}
+	manifest := &debian.ReleaseManifest{
+		Origin:        cfg.Origin,
+		Label:         cfg.Label,
+		Suite:         suite,
+		Codename:      cfg.Codename,
+		Architectures: allArchs,
+		Components:    allComponents,
+		Description:   cfg.Description,
+		Indices:       allIndexChecksums,
+	}
+
+	return publishReleaseManifest(ctx, backend, signer, cfg.Sign, cfg.Codename, manifest)
 }

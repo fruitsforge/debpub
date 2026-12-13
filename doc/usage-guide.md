@@ -29,6 +29,11 @@ This guide provides practical examples, common usage patterns, and advanced reci
   - [Full Repository Cold Backup (`--all`)](#full-repository-cold-backup---all)
   - [Index-Scoped Verified Download (`--from-index --verify`)](#index-scoped-verified-download---from-index---verify)
   - [Regex Filtering & Flat Export (`--include`, `--exclude`, `--flatten`)](#regex-filtering--flat-export---include---exclude---flatten)
+- [8. Bulk Uploading, Repairing & Syncing (`debpub upload`)](#8-bulk-uploading-repairing--syncing-debpub-upload)
+  - [Concurrent Bulk Upload with Overwrite Protection](#concurrent-bulk-upload-with-overwrite-protection)
+  - [Repairing Corrupted Packages (`--overwrite`)](#repairing-corrupted-packages---overwrite)
+  - [Previewing Changes (`--dry-run`)](#previewing-changes---dry-run)
+  - [Raw Directory Mirroring & Sync Without Reindexing (`--raw`, `--no-reindex`)](#raw-directory-mirroring--sync-without-reindexing---raw---no-reindex)
 
 ---
 
@@ -290,3 +295,66 @@ debpub pull \
   --flatten \
   ./amd64-packages
 ```
+
+---
+
+## 8. Bulk Uploading, Repairing & Syncing (`debpub upload`)
+
+Use `debpub upload` to bulk upload local `.deb`/`.udeb`/`.ddeb` packages or mirror raw directory trees to S3, SFTP, or local storage with parallel workers (`--concurrency`), overwrite protection, dry-run simulation, and optional index regeneration.
+
+### Concurrent Bulk Upload with Overwrite Protection
+
+By default, `debpub upload` computes canonical Debian `pool/` paths from package control metadata, **skips files that already exist remotely** (preventing accidental mutation of published binaries), acquires the distributed lock, and rebuilds `Packages*` and `Release` for newly uploaded packages:
+
+```bash
+debpub upload \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --codename bookworm \
+  --component main \
+  --concurrency 8 \
+  ./dist/
+```
+
+### Repairing Corrupted Packages (`--overwrite`)
+
+Pass `--overwrite` to replace an existing package binary in `pool/` (for example, to repair a corrupted artifact) and automatically refresh its `Size` and cryptographic checksums (`MD5sum`, `SHA1`, `SHA256`, `SHA512`) in `Packages*` and `Release`:
+
+```bash
+debpub upload \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --codename bookworm \
+  --overwrite \
+  ./repaired-pkg_1.0.0_amd64.deb
+```
+
+### Previewing Changes (`--dry-run`)
+
+Inspect which files would be uploaded, overwritten, or skipped without transferring any bytes, acquiring a lock, or modifying repository metadata:
+
+```bash
+debpub upload \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --codename bookworm \
+  --dry-run \
+  "./out/*.deb"
+```
+
+### Raw Directory Mirroring & Sync Without Reindexing (`--raw`, `--no-reindex`)
+
+Mirror a local directory structure directly to the remote prefix without canonical `pool/` path rewriting or metadata updates (for example, restoring a cold backup or staging files before a separate reindex):
+
+```bash
+debpub upload \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --raw \
+  --no-reindex \
+  --concurrency 8 \
+  ./cold-backup/
+```
+
+> [!TIP]
+> When `--no-reindex` is passed, `--codename` is not required and no distributed lock or `dists/` metadata writes occur. Omit `--no-reindex` with `--raw` to mirror the directory tree and index any uploaded `.deb` files under their raw remote paths.

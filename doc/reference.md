@@ -206,3 +206,78 @@ debpub download --dir /var/www/repos/apt --include 'amd64\.deb$' --exclude 'dbgs
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
 | `--sftp-password` | | string | | SFTP password |
+
+---
+
+## 5. `debpub upload`
+
+Bulk uploads local Debian packages (`.deb`, `.udeb`, `.ddeb`) or raw directory structures to the configured storage backend (`s3`, `sftp`, or `file`) using parallel workers, overwrite protection, dry-run simulation, and optional locked index regeneration.
+
+### Routing & Sync Modes
+- **Default (Canonical `pool/` routing)**: Collects `.deb`/`.udeb`/`.ddeb` files from paths, directories, or globs, inspects control metadata, and uploads each package to `pool/<component>/<prefix>/<package>/<filename>`.
+- **`--raw`**: Mirrors the local directory hierarchy directly to the remote prefix (including non-`.deb` files). When reindexing is enabled, any uploaded `.deb` files are indexed with their raw remote path as `Filename:`.
+- **Overwrite protection**: Existing remote objects are skipped by default (`--overwrite=false`). Pass `--overwrite` to replace existing files and update their checksums in `Packages*` and `Release`.
+- **Index coordination**: By default acquires the distributed lock (when `--lock` is enabled), merges uploaded/overwritten packages into `Packages*`, preserves untouched architectures/components in `dists/<codename>`, and activates `Release` (plus `Release.gpg`/`InRelease` if signing is enabled). Pass `--no-reindex` to sync files without locking or modifying `dists/`.
+
+### Usage
+```bash
+debpub upload [flags] <file.deb|pattern|directory...>
+```
+
+### Examples
+```bash
+# Bulk upload a directory of packages to canonical pool/ and rebuild indices
+debpub upload --storage s3 -b my-debian-repo -c bookworm ./dist/
+
+# Repair an existing corrupted package in pool/ and refresh Packages* checksums
+debpub upload --storage s3 -b my-debian-repo -c bookworm --overwrite ./mypkg_1.0.0_amd64.deb
+
+# Preview planned uploads, overwrites, and skips without transferring bytes
+debpub upload --dir /var/www/repos/apt -c bookworm --dry-run "./out/*.deb"
+
+# Mirror a local directory tree directly without modifying dists/ metadata
+debpub upload --storage s3 -b my-debian-repo --raw --no-reindex --concurrency 8 ./staging-tree/
+
+# Machine-readable JSON summary report
+debpub upload --dir /var/www/repos/apt -c bookworm --json ./dist/
+```
+
+### Flags Specification
+
+| Flag | Shorthand | Type | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `--overwrite` | | boolean | `false` | Allow replacing existing files in remote storage (default skips existing files) |
+| `--dry-run` | | boolean | `false` | Simulate upload and report planned actions (`would-upload`, `would-overwrite`, `would-skip`) without transferring bytes or mutating metadata |
+| `--no-reindex` | | boolean | `false` | Skip distributed locking and `Packages*`/`Release` regeneration after file upload |
+| `--raw` | | boolean | `false` | Mirror local directory structure directly to the remote prefix instead of computing canonical `pool/` paths |
+| `--concurrency` | | int | `4` | Number of parallel upload workers |
+| `--json` | | boolean | `false` | Output upload summary report in machine-readable JSON format |
+| `--config` | | string | | Path to `debpub.json` configuration file |
+| `--verbose` | `-v` | count | `0` | Increase logging verbosity (`-v` debug, `-vv` trace with source locations, `-vvv` SDK/transport diagnostics) |
+| `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`) |
+| `--codename` | `-c` | string | *(Required unless `--no-reindex`)* | Debian distribution codename (`stable`, `bookworm`, `jammy`) |
+| `--component` | `-m` | string | `main` | Debian repository component (`main`, `contrib`, `non-free`) |
+| `--dir` | | string | `.` | Local repository root directory (for `file` storage) |
+| `--bucket` | `-b` | string | *(Required for S3)* | S3 bucket name |
+| `--prefix` | | string | `""` | S3 or remote directory path prefix |
+| `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
+| `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs (required for MinIO) |
+| `--s3-legacy-locking` | | boolean | `false` | Use check-then-put locking instead of S3 conditional writes |
+| `--s3-profile` | | string | | AWS profile name for S3 credentials |
+| `--s3-region` | | string | | AWS region for S3 bucket |
+| `--sftp-host` | | string | *(Required for SFTP)* | SFTP server hostname or IP address |
+| `--sftp-port` | | int | `22` | SFTP server port |
+| `--sftp-user` | | string | `$USER` | SFTP username |
+| `--sftp-password` | | string | | SFTP password |
+| `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--preserve-versions` | | boolean | `true` | Keep older package versions in index rather than replacing |
+| `--lock` | | boolean | `true` | Enable distributed repository locking during reindex |
+| `--lock-timeout` | | duration | `2m` | Max wait time for lock (accepts `2m`, `120s`, or `120`) |
+| `--lock-ttl` | | duration | `3m` | Lock expiration TTL before being marked stale (accepts `3m`, `180s`, or `180`) |
+| `--sign` | `-s` | boolean | `false` | Enable GPG signing of `Release` manifest (auto if `--gpg-key` is set) |
+| `--gpg-key` | `-k` | string | | GPG signing key ID, email, or fingerprint |
+| `--gpg-passphrase` | | string | | GPG key passphrase |
+| `--origin` | | string | | Custom repository `Origin` header |
+| `--label` | | string | | Custom repository `Label` header |
+| `--suite` | | string | `--codename` | Custom repository `Suite` header |
+| `--description` | | string | | Custom repository `Description` header |
