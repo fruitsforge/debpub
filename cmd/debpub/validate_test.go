@@ -17,7 +17,7 @@ import (
 
 func resetValidateCmdState(t *testing.T) {
 	t.Helper()
-	cfg = config.DefaultConfig()
+	*cfg = *config.DefaultConfig()
 	configFile = ""
 	validateDeep = false
 	validateVerifySig = false

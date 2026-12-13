@@ -5,18 +5,19 @@
 package repo
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
-	"crypto/md5"
-	"crypto/sha1"
-	"crypto/sha256"
-	"crypto/sha512"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/dsnet/compress/bzip2"
+	"github.com/ulikunitz/xz"
 
 	"debpub/internal/compress"
 	"debpub/internal/debian"
@@ -66,6 +67,66 @@ func readPackagesIndex(ctx context.Context, backend storage.StorageBackend, inde
 		return nil, err
 	}
 	return debian.ParseIndex(data)
+}
+
+func readBestPackagesIndex(ctx context.Context, backend storage.StorageBackend, codename, component, arch string) (*debian.Index, error) {
+	baseDir := path.Join("dists", codename, component, "binary-"+arch)
+	candidates := []string{"Packages", "Packages.gz", "Packages.bz2", "Packages.xz"}
+
+	for _, name := range candidates {
+		indexPath := path.Join(baseDir, name)
+		rc, err := backend.Get(ctx, indexPath)
+		if err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		raw, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("failed reading %s: %w", indexPath, readErr)
+		}
+		decoded, decErr := decodePackagesBytes(name, raw)
+		if decErr != nil {
+			return nil, fmt.Errorf("failed decoding %s: %w", indexPath, decErr)
+		}
+		idx, parseErr := debian.ParseIndex(decoded)
+		if parseErr != nil {
+			return nil, fmt.Errorf("failed parsing %s: %w", indexPath, parseErr)
+		}
+		slog.DebugContext(ctx, "Loaded Packages index", "path", indexPath, "packages", len(idx.Packages))
+		return idx, nil
+	}
+
+	return nil, storage.ErrNotFound
+}
+
+func decodePackagesBytes(relPath string, data []byte) ([]byte, error) {
+	switch {
+	case strings.HasSuffix(relPath, ".gz"):
+		gr, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = gr.Close() }()
+		return io.ReadAll(gr)
+	case strings.HasSuffix(relPath, ".bz2"):
+		br, err := bzip2.NewReader(bytes.NewReader(data), nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = br.Close() }()
+		return io.ReadAll(br)
+	case strings.HasSuffix(relPath, ".xz"):
+		xr, err := xz.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		return io.ReadAll(xr)
+	default:
+		return data, nil
+	}
 }
 
 func uploadCompressedIndex(ctx context.Context, backend storage.StorageBackend, codename, component, arch string, idx *debian.Index) ([]debian.IndexChecksum, error) {
@@ -170,17 +231,14 @@ func checksumStoredFile(ctx context.Context, backend storage.StorageBackend, sto
 		return debian.IndexChecksum{}, fmt.Errorf("failed reading body of %s: %w", storagePath, err)
 	}
 
-	md5Sum := md5.Sum(data)
-	sha1Sum := sha1.Sum(data)
-	sha256Sum := sha256.Sum256(data)
-	sha512Sum := sha512.Sum512(data)
+	sums := hashBytes(data)
 
 	return debian.IndexChecksum{
 		Path:   relPath,
-		Size:   int64(len(data)),
-		MD5:    hex.EncodeToString(md5Sum[:]),
-		SHA1:   hex.EncodeToString(sha1Sum[:]),
-		SHA256: hex.EncodeToString(sha256Sum[:]),
-		SHA512: hex.EncodeToString(sha512Sum[:]),
+		Size:   sums.size,
+		MD5:    sums.md5,
+		SHA1:   sums.sha1,
+		SHA256: sums.sha256,
+		SHA512: sums.sha512,
 	}, nil
 }

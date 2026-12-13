@@ -17,7 +17,7 @@ import (
 
 func resetQueryCmdState(t *testing.T) {
 	t.Helper()
-	cfg = config.DefaultConfig()
+	*cfg = *config.DefaultConfig()
 	configFile = ""
 	verbosity = 0
 	listArch = ""

@@ -1,14 +1,7 @@
 package repo
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/md5"
-	"crypto/sha1"
-	"crypto/sha256"
-	"crypto/sha512"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,9 +9,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-
-	"github.com/dsnet/compress/bzip2"
-	"github.com/ulikunitz/xz"
 
 	"debpub/internal/debian"
 	"debpub/internal/storage"
@@ -105,14 +95,6 @@ func NewValidator(backend storage.StorageBackend, verifier debian.SignatureVerif
 		storage:  backend,
 		verifier: verifier,
 	}
-}
-
-type fileChecksums struct {
-	size   int64
-	md5    string
-	sha1   string
-	sha256 string
-	sha512 string
 }
 
 type poolCheckResult struct {
@@ -558,18 +540,7 @@ func (v *Validator) readAndHashFile(ctx context.Context, filePath string) ([]byt
 		return nil, fileChecksums{}, false, err
 	}
 
-	md5Sum := md5.Sum(data)
-	sha1Sum := sha1.Sum(data)
-	sha256Sum := sha256.Sum256(data)
-	sha512Sum := sha512.Sum512(data)
-
-	return data, fileChecksums{
-		size:   int64(len(data)),
-		md5:    hex.EncodeToString(md5Sum[:]),
-		sha1:   hex.EncodeToString(sha1Sum[:]),
-		sha256: hex.EncodeToString(sha256Sum[:]),
-		sha512: hex.EncodeToString(sha512Sum[:]),
-	}, false, nil
+	return data, hashBytes(data), false, nil
 }
 
 func (v *Validator) streamHashFile(ctx context.Context, filePath string) (fileChecksums, bool, error) {
@@ -582,90 +553,11 @@ func (v *Validator) streamHashFile(ctx context.Context, filePath string) (fileCh
 	}
 	defer func() { _ = rc.Close() }()
 
-	hMD5 := md5.New()
-	hSHA1 := sha1.New()
-	hSHA256 := sha256.New()
-	hSHA512 := sha512.New()
-
-	n, err := io.Copy(io.MultiWriter(hMD5, hSHA1, hSHA256, hSHA512), rc)
+	sums, err := copyAndHash(nil, rc)
 	if err != nil {
 		return fileChecksums{}, false, err
 	}
-
-	return fileChecksums{
-		size:   n,
-		md5:    hex.EncodeToString(hMD5.Sum(nil)),
-		sha1:   hex.EncodeToString(hSHA1.Sum(nil)),
-		sha256: hex.EncodeToString(hSHA256.Sum(nil)),
-		sha512: hex.EncodeToString(hSHA512.Sum(nil)),
-	}, false, nil
-}
-
-func compareIndexChecksums(expected debian.IndexChecksum, actual fileChecksums) []string {
-	var mismatches []string
-	if actual.size != expected.Size {
-		mismatches = append(mismatches, fmt.Sprintf("Size actual=%d expected=%d", actual.size, expected.Size))
-	}
-	if expected.MD5 != "" && !strings.EqualFold(actual.md5, expected.MD5) {
-		mismatches = append(mismatches, fmt.Sprintf("MD5Sum actual=%s expected=%s", actual.md5, expected.MD5))
-	}
-	if expected.SHA1 != "" && !strings.EqualFold(actual.sha1, expected.SHA1) {
-		mismatches = append(mismatches, fmt.Sprintf("SHA1 actual=%s expected=%s", actual.sha1, expected.SHA1))
-	}
-	if expected.SHA256 != "" && !strings.EqualFold(actual.sha256, expected.SHA256) {
-		mismatches = append(mismatches, fmt.Sprintf("SHA256 actual=%s expected=%s", actual.sha256, expected.SHA256))
-	}
-	if expected.SHA512 != "" && !strings.EqualFold(actual.sha512, expected.SHA512) {
-		mismatches = append(mismatches, fmt.Sprintf("SHA512 actual=%s expected=%s", actual.sha512, expected.SHA512))
-	}
-	return mismatches
-}
-
-func comparePackageChecksums(stanza *debian.PackageStanza, actual fileChecksums) []string {
-	var mismatches []string
-	if stanza.Size > 0 && actual.size != stanza.Size {
-		mismatches = append(mismatches, fmt.Sprintf("Size actual=%d expected=%d", actual.size, stanza.Size))
-	}
-	if stanza.MD5sum != "" && !strings.EqualFold(actual.md5, stanza.MD5sum) {
-		mismatches = append(mismatches, fmt.Sprintf("MD5sum actual=%s expected=%s", actual.md5, stanza.MD5sum))
-	}
-	if stanza.SHA1 != "" && !strings.EqualFold(actual.sha1, stanza.SHA1) {
-		mismatches = append(mismatches, fmt.Sprintf("SHA1 actual=%s expected=%s", actual.sha1, stanza.SHA1))
-	}
-	if stanza.SHA256 != "" && !strings.EqualFold(actual.sha256, stanza.SHA256) {
-		mismatches = append(mismatches, fmt.Sprintf("SHA256 actual=%s expected=%s", actual.sha256, stanza.SHA256))
-	}
-	if stanza.SHA512 != "" && !strings.EqualFold(actual.sha512, stanza.SHA512) {
-		mismatches = append(mismatches, fmt.Sprintf("SHA512 actual=%s expected=%s", actual.sha512, stanza.SHA512))
-	}
-	return mismatches
-}
-
-func decodePackagesBytes(relPath string, data []byte) ([]byte, error) {
-	switch {
-	case strings.HasSuffix(relPath, ".gz"):
-		gr, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = gr.Close() }()
-		return io.ReadAll(gr)
-	case strings.HasSuffix(relPath, ".bz2"):
-		br, err := bzip2.NewReader(bytes.NewReader(data), nil)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = br.Close() }()
-		return io.ReadAll(br)
-	case strings.HasSuffix(relPath, ".xz"):
-		xr, err := xz.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		return io.ReadAll(xr)
-	default:
-		return data, nil
-	}
+	return sums, false, nil
 }
 
 func aggregateSignatureStatus(statuses []string) string {
