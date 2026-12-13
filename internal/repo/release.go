@@ -10,9 +10,27 @@ import (
 	"log/slog"
 	"path"
 
+	"debpub/internal/config"
 	"debpub/internal/debian"
 	"debpub/internal/storage"
 )
+
+func buildReleaseManifest(cfg *config.Config, codename string, archs, comps []string, indices []debian.IndexChecksum) *debian.ReleaseManifest {
+	suite := cfg.Suite
+	if suite == "" {
+		suite = codename
+	}
+	return &debian.ReleaseManifest{
+		Origin:        cfg.Origin,
+		Label:         cfg.Label,
+		Suite:         suite,
+		Codename:      codename,
+		Architectures: archs,
+		Components:    comps,
+		Description:   cfg.Description,
+		Indices:       indices,
+	}
+}
 
 func publishReleaseManifest(ctx context.Context, backend storage.StorageBackend, signer debian.Signer, sign bool, codename string, manifest *debian.ReleaseManifest) error {
 	releaseData := debian.GenerateRelease(manifest)

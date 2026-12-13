@@ -198,20 +198,7 @@ func (c *Copier) CopyPackage(ctx context.Context, opts CopyOptions) (*CopyResult
 	}
 
 	// 5. Generate, upload, and optionally sign target Release manifest.
-	suite := c.cfg.Suite
-	if suite == "" {
-		suite = opts.ToCodename
-	}
-	manifest := &debian.ReleaseManifest{
-		Origin:        c.cfg.Origin,
-		Label:         c.cfg.Label,
-		Suite:         suite,
-		Codename:      opts.ToCodename,
-		Architectures: allArchs,
-		Components:    allComponents,
-		Description:   c.cfg.Description,
-		Indices:       allIndexChecksums,
-	}
+	manifest := buildReleaseManifest(c.cfg, opts.ToCodename, allArchs, allComponents, allIndexChecksums)
 
 	if err := publishReleaseManifest(ctx, c.storage, c.signer, c.cfg.Sign, opts.ToCodename, manifest); err != nil {
 		return nil, fmt.Errorf("copy: %w", err)

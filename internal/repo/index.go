@@ -130,30 +130,20 @@ func decodePackagesBytes(relPath string, data []byte) ([]byte, error) {
 	}
 }
 
-func uploadCompressedIndex(ctx context.Context, backend storage.StorageBackend, codename, component, arch string, idx *debian.Index) ([]debian.IndexChecksum, error) {
+func compressIndex(codename, component, arch string, idx *debian.Index) ([]byte, []compress.Output, []debian.IndexChecksum, error) {
 	binaryArch := "binary-" + arch
 	rawIndex := idx.Serialize()
 	compressedRes, err := compress.CompressAll(rawIndex)
 	if err != nil {
-		return nil, fmt.Errorf("compression failed for %s/%s/%s: %w", codename, component, binaryArch, err)
+		return nil, nil, nil, fmt.Errorf("compression failed for %s/%s/%s: %w", codename, component, binaryArch, err)
 	}
 
-	baseDir := path.Join("dists", codename, component, binaryArch)
 	relPathBase := path.Join(component, binaryArch, "Packages")
 	outputs := compressedRes.AllOutputs()
 	checksums := make([]debian.IndexChecksum, 0, len(outputs))
-
 	for _, out := range outputs {
-		variantStoragePath := baseDir + "/Packages" + out.Ext
-		variantRelPath := relPathBase + out.Ext
-
-		slog.Info("Phase 2: Uploading index variant", "path", variantStoragePath, "size", out.Size)
-		if err := backend.PutBytes(ctx, variantStoragePath, out.Data, "text/plain"); err != nil {
-			return nil, fmt.Errorf("failed uploading index variant %s: %w", variantStoragePath, err)
-		}
-
 		checksums = append(checksums, debian.IndexChecksum{
-			Path:   variantRelPath,
+			Path:   relPathBase + out.Ext,
 			Size:   out.Size,
 			MD5:    out.MD5,
 			SHA1:   out.SHA1,
@@ -161,10 +151,41 @@ func uploadCompressedIndex(ctx context.Context, backend storage.StorageBackend, 
 			SHA512: out.SHA512,
 		})
 	}
+	return rawIndex, outputs, checksums, nil
+}
+
+func uploadIndexOutputs(ctx context.Context, backend storage.StorageBackend, codename, component, arch string, outputs []compress.Output) error {
+	baseDir := path.Join("dists", codename, component, "binary-"+arch)
+	for _, out := range outputs {
+		variantStoragePath := baseDir + "/Packages" + out.Ext
+		slog.InfoContext(ctx, "Phase 2: Uploading index variant", "path", variantStoragePath, "size", out.Size)
+		if err := backend.PutBytes(ctx, variantStoragePath, out.Data, "text/plain"); err != nil {
+			return fmt.Errorf("failed uploading index variant %s: %w", variantStoragePath, err)
+		}
+	}
+	return nil
+}
+
+func uploadCompressedIndex(ctx context.Context, backend storage.StorageBackend, codename, component, arch string, idx *debian.Index) ([]debian.IndexChecksum, error) {
+	_, outputs, checksums, err := compressIndex(codename, component, arch, idx)
+	if err != nil {
+		return nil, err
+	}
+	if err := uploadIndexOutputs(ctx, backend, codename, component, arch, outputs); err != nil {
+		return nil, err
+	}
 	return checksums, nil
 }
 
 func collectExistingDistIndices(ctx context.Context, backend storage.StorageBackend, codename string, skipRelPaths map[string]bool) ([]debian.IndexChecksum, []string, []string, error) {
+	return collectDistIndices(ctx, backend, codename, skipRelPaths, nil)
+}
+
+func collectUntouchedComponentIndices(ctx context.Context, backend storage.StorageBackend, codename string, skipComponents map[string]bool) ([]debian.IndexChecksum, []string, []string, error) {
+	return collectDistIndices(ctx, backend, codename, nil, skipComponents)
+}
+
+func collectDistIndices(ctx context.Context, backend storage.StorageBackend, codename string, skipRelPaths, skipComponents map[string]bool) ([]debian.IndexChecksum, []string, []string, error) {
 	distPrefix := path.Join("dists", codename)
 	entries, err := backend.List(ctx, distPrefix)
 	if err != nil {
@@ -188,6 +209,9 @@ func collectExistingDistIndices(ctx context.Context, backend storage.StorageBack
 		}
 		comp, binaryDir, file := parts[0], parts[1], parts[2]
 		if !strings.HasPrefix(binaryDir, "binary-") || !isPackagesVariant(file) {
+			continue
+		}
+		if skipComponents[comp] {
 			continue
 		}
 		arch := strings.TrimPrefix(binaryDir, "binary-")
@@ -335,20 +359,7 @@ func updateIndicesAndRelease(
 		}
 	}
 
-	suite := cfg.Suite
-	if suite == "" {
-		suite = cfg.Codename
-	}
-	manifest := &debian.ReleaseManifest{
-		Origin:        cfg.Origin,
-		Label:         cfg.Label,
-		Suite:         suite,
-		Codename:      cfg.Codename,
-		Architectures: allArchs,
-		Components:    allComponents,
-		Description:   cfg.Description,
-		Indices:       allIndexChecksums,
-	}
+	manifest := buildReleaseManifest(cfg, cfg.Codename, allArchs, allComponents, allIndexChecksums)
 
 	return publishReleaseManifest(ctx, backend, signer, cfg.Sign, cfg.Codename, manifest)
 }

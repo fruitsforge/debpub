@@ -24,6 +24,7 @@ debpub/
 │   ├── runtime.go                # Shared CLI runtime builders (config normalization, storage, signer)
 │   ├── publish.go                # `debpub publish` subcommand
 │   ├── copy.go                   # `debpub copy` subcommand (promote packages without pool re-upload)
+│   ├── reindex.go                # `debpub reindex` subcommand (regenerate indices & Release from pool/)
 │   └── server.go                 # `debpub serve` subcommand (HTTP/HTTPS API & web UI)
 ├── internal/
 │   ├── api/                      # Repository browser HTTP server & index cache
@@ -51,8 +52,10 @@ debpub/
 │   ├── repo/                     # Repository Workflows & Storage-Backed Metadata Operations
 │   │   ├── publisher.go          # Publisher workflow (4-phase staged publishing)
 │   │   ├── copy.go               # Copier workflow (copy/promote stanzas across codenames/components)
+│   │   ├── reindexer.go          # Reindexer workflow (rebuild Packages* & Release from pool/)
+│   │   ├── pool.go               # Shared pool path computation, pool discovery, and .deb inspection
 │   │   ├── index.go              # Shared Packages* index I/O (discover, read, compress/upload, scan/checksum)
-│   │   └── release.go            # Shared Release manifest activation & GPG signing
+│   │   └── release.go            # Shared Release manifest assembly, activation & GPG signing
 │   ├── storage/                  # Storage Abstraction (Ports & Adapters)
 │   │   ├── storage.go            # StorageBackend interface
 │   │   ├── s3.go                 # AWS S3 & S3-compatible backend (aws-sdk-go-v2)
@@ -162,3 +165,10 @@ Promotes packages between codenames and/or components with **zero pool binary up
 
 ### 5.3 Embedded Web Browser & API (`debpub serve` → `internal/api`)
 `RepositoryManager` discovers codenames, components, architectures, and `Release`/`Packages*` indices (supporting plain, `.gz`, `.bz2`, `.xz`), caches them in memory with `sync.RWMutex`, and serves a JSON REST API alongside the embedded web UI over HTTP or HTTPS.
+
+### 5.4 Repository Reindexing from Pool (`debpub reindex` → `Reindexer.Reindex`)
+Rebuilds `dists/<codename>` metadata from scratch using `pool/` as the sole input:
+1. **Pool Discovery**: Scans `pool/<component>/` (or all components under `pool/` when `--all-components` is set) via `discoverPoolPackages`, filtering for `.deb`, `.udeb`, and `.ddeb` files. Fails with `ErrNoPoolPackages` if empty.
+2. **Streaming Inspection & Version Selection**: Streams each package through `inspectStoredDeb` (`debian.ParseDebReader`) to extract control fields and compute `Size`, `MD5`, `SHA1`, `SHA256`, and `SHA512`. Sorts stanzas ascending by `deb-version(7)` and merges into fresh per-architecture `debian.Index` instances respecting `--preserve-versions`.
+3. **Compression**: Generates `Packages`, `Packages.gz`, `Packages.bz2`, and `Packages.xz` variants plus checksums via `compressIndex`.
+4. **Dry-Run or Locked Commit**: In `--dry-run` mode, builds the `Release` manifest in memory without locking or uploading. Otherwise acquires `dists/<codename>/.lock`, uploads all index variants, preserves untouched components (in single-component mode) via `collectUntouchedComponentIndices`, publishes/signs `Release` (+ `Release.gpg` / `InRelease`), and releases the lock.
