@@ -115,6 +115,22 @@ func (idx *Index) Find(pkgName, version string) *PackageStanza {
 	return best
 }
 
+// FindAll returns all package stanzas matching pkgName and optional version.
+// When version is empty, all versions of pkgName in the index are returned.
+func (idx *Index) FindAll(pkgName, version string) []*PackageStanza {
+	var matched []*PackageStanza
+	for _, existing := range idx.Packages {
+		if existing.Package != pkgName {
+			continue
+		}
+		if version != "" && existing.Version != version {
+			continue
+		}
+		matched = append(matched, existing)
+	}
+	return matched
+}
+
 // Sort sorts the packages in the index alphabetically by Package name, then descending by Debian Version (latest first), then ascending by Architecture.
 func (idx *Index) Sort() {
 	slices.SortFunc(idx.Packages, func(a, b *PackageStanza) int {

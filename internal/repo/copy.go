@@ -175,32 +175,8 @@ func (c *Copier) CopyPackage(ctx context.Context, opts CopyOptions) (*CopyResult
 		}
 	}
 
-	// 4. Preserve any pre-existing untouched indices in the target codename's Release manifest.
-	existingChecksums, existingArchs, existingComps, err := collectExistingDistIndices(ctx, c.storage, opts.ToCodename, updatedRelPaths)
-	if err != nil {
-		return nil, fmt.Errorf("copy: failed scanning existing target indices: %w", err)
-	}
-	allIndexChecksums = append(allIndexChecksums, existingChecksums...)
-	for _, a := range existingArchs {
-		if !slices.Contains(allArchs, a) {
-			allArchs = append(allArchs, a)
-		}
-	}
-	for _, a := range c.cfg.Architectures {
-		if !slices.Contains(allArchs, a) {
-			allArchs = append(allArchs, a)
-		}
-	}
-	for _, comp := range existingComps {
-		if !slices.Contains(allComponents, comp) {
-			allComponents = append(allComponents, comp)
-		}
-	}
-
-	// 5. Generate, upload, and optionally sign target Release manifest.
-	manifest := buildReleaseManifest(c.cfg, opts.ToCodename, allArchs, allComponents, allIndexChecksums)
-
-	if err := publishReleaseManifest(ctx, c.storage, c.signer, c.cfg.Sign, opts.ToCodename, manifest); err != nil {
+	// 4. Preserve any pre-existing untouched indices and activate target Release manifest.
+	if err := finalizeReleaseManifest(ctx, c.cfg, c.storage, c.signer, opts.ToCodename, updatedRelPaths, allIndexChecksums, allArchs, allComponents); err != nil {
 		return nil, fmt.Errorf("copy: %w", err)
 	}
 

@@ -6,7 +6,9 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"slices"
@@ -149,4 +151,39 @@ func sortStanzasAscending(stanzas []*debian.PackageStanza) {
 		}
 		return debian.CompareVersions(a.Version, b.Version)
 	})
+}
+
+// collectReferencedPoolFiles scans every Packages index across all distributions, components,
+// and architectures under dists/ and returns the set of normalized pool filenames still referenced.
+// Any index read or parse error aborts the scan to prevent deleting a still-referenced binary.
+func collectReferencedPoolFiles(ctx context.Context, backend storage.StorageBackend) (map[string]bool, error) {
+	targets, err := discoverAllDistIndices(ctx, backend)
+	if err != nil {
+		return nil, fmt.Errorf("failed discovering dist indices for pool reference scan: %w", err)
+	}
+
+	referenced := make(map[string]bool)
+	for _, t := range targets {
+		idx, err := readBestPackagesIndex(ctx, backend, t.codename, t.component, t.arch)
+		if err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				logging.Trace(ctx, "Skipping missing index during pool reference scan",
+					"codename", t.codename, "component", t.component, "arch", t.arch)
+				continue
+			}
+			return nil, fmt.Errorf("failed reading index %s/%s/binary-%s during pool reference scan: %w",
+				t.codename, t.component, t.arch, err)
+		}
+		for _, stanza := range idx.Packages {
+			fn := strings.TrimPrefix(stanza.Filename, "/")
+			if fn != "" {
+				referenced[fn] = true
+				logging.Trace(ctx, "Recorded referenced pool file",
+					"filename", fn, "codename", t.codename, "component", t.component, "arch", t.arch)
+			}
+		}
+	}
+
+	slog.DebugContext(ctx, "Completed pool reference scan", "indicesScanned", len(targets), "referencedFiles", len(referenced))
+	return referenced, nil
 }

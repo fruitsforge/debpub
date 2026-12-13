@@ -22,8 +22,68 @@ import (
 	"debpub/internal/compress"
 	"debpub/internal/config"
 	"debpub/internal/debian"
+	"debpub/internal/logging"
 	"debpub/internal/storage"
 )
+
+type distIndexTarget struct {
+	codename  string
+	component string
+	arch      string
+}
+
+// discoverAllDistIndices enumerates all unique (codename, component, arch) index tuples under dists/.
+func discoverAllDistIndices(ctx context.Context, backend storage.StorageBackend) ([]distIndexTarget, error) {
+	logging.Trace(ctx, "Discovering all Packages indices under dists/")
+	entries, err := backend.List(ctx, "dists")
+	if err != nil {
+		return nil, fmt.Errorf("failed listing dists/: %w", err)
+	}
+
+	seen := make(map[distIndexTarget]bool)
+	var targets []distIndexTarget
+
+	for _, item := range entries {
+		clean := strings.TrimPrefix(item, "/")
+		rel, ok := strings.CutPrefix(clean, "dists/")
+		if !ok {
+			continue
+		}
+		parts := strings.Split(rel, "/")
+		if len(parts) != 4 {
+			continue
+		}
+		codename, component, binaryDir, file := parts[0], parts[1], parts[2], parts[3]
+		if codename == "" || strings.HasPrefix(codename, ".") || component == "" || strings.HasPrefix(component, ".") {
+			continue
+		}
+		arch, ok := strings.CutPrefix(binaryDir, "binary-")
+		if !ok || arch == "" || !isPackagesVariant(file) {
+			continue
+		}
+
+		target := distIndexTarget{codename: codename, component: component, arch: arch}
+		if seen[target] {
+			continue
+		}
+		seen[target] = true
+		targets = append(targets, target)
+		logging.Trace(ctx, "Discovered dist index target", "codename", codename, "component", component, "arch", arch)
+	}
+
+	slices.SortFunc(targets, func(a, b distIndexTarget) int {
+		if a.codename != b.codename {
+			return strings.Compare(a.codename, b.codename)
+		}
+		if a.component != b.component {
+			return strings.Compare(a.component, b.component)
+		}
+		return strings.Compare(a.arch, b.arch)
+	})
+
+	slog.DebugContext(ctx, "Discovered repository dist indices", "count", len(targets))
+	return targets, nil
+}
 
 func discoverComponentArchs(ctx context.Context, backend storage.StorageBackend, codename, component, filterArch string) ([]string, error) {
 	if filterArch != "" {
@@ -337,29 +397,6 @@ func updateIndicesAndRelease(
 		}
 	}
 
-	// Preserve any pre-existing untouched indices under dists/<codename> in the Release manifest.
-	existingChecksums, existingArchs, existingComps, err := collectExistingDistIndices(ctx, backend, cfg.Codename, updatedRelPaths)
-	if err != nil {
-		return fmt.Errorf("phase 2: failed scanning existing dist indices: %w", err)
-	}
-	allIndexChecksums = append(allIndexChecksums, existingChecksums...)
-	for _, a := range existingArchs {
-		if !slices.Contains(allArchs, a) {
-			allArchs = append(allArchs, a)
-		}
-	}
-	for _, a := range cfg.Architectures {
-		if !slices.Contains(allArchs, a) {
-			allArchs = append(allArchs, a)
-		}
-	}
-	for _, comp := range existingComps {
-		if !slices.Contains(allComponents, comp) {
-			allComponents = append(allComponents, comp)
-		}
-	}
-
-	manifest := buildReleaseManifest(cfg, cfg.Codename, allArchs, allComponents, allIndexChecksums)
-
-	return publishReleaseManifest(ctx, backend, signer, cfg.Sign, cfg.Codename, manifest)
+	// Preserve any pre-existing untouched indices under dists/<codename> and activate Release manifest.
+	return finalizeReleaseManifest(ctx, cfg, backend, signer, cfg.Codename, updatedRelPaths, allIndexChecksums, allArchs, allComponents)
 }

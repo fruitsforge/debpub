@@ -9,11 +9,57 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
 
 	"debpub/internal/config"
 	"debpub/internal/debian"
 	"debpub/internal/storage"
 )
+
+// finalizeReleaseManifest preserves untouched existing indices under dists/<codename>,
+// merges architectures and components, and publishes (and optionally GPG-signs) the Release manifest.
+func finalizeReleaseManifest(
+	ctx context.Context,
+	cfg *config.Config,
+	backend storage.StorageBackend,
+	signer debian.Signer,
+	codename string,
+	updatedRelPaths map[string]bool,
+	updatedChecksums []debian.IndexChecksum,
+	touchedArchs []string,
+	touchedComponents []string,
+) error {
+	existingChecksums, existingArchs, existingComps, err := collectExistingDistIndices(ctx, backend, codename, updatedRelPaths)
+	if err != nil {
+		return fmt.Errorf("failed scanning existing dist indices: %w", err)
+	}
+
+	allChecksums := make([]debian.IndexChecksum, 0, len(updatedChecksums)+len(existingChecksums))
+	allChecksums = append(allChecksums, updatedChecksums...)
+	allChecksums = append(allChecksums, existingChecksums...)
+
+	allArchs := slices.Clone(touchedArchs)
+	for _, a := range existingArchs {
+		if !slices.Contains(allArchs, a) {
+			allArchs = append(allArchs, a)
+		}
+	}
+	for _, a := range cfg.Architectures {
+		if !slices.Contains(allArchs, a) {
+			allArchs = append(allArchs, a)
+		}
+	}
+
+	allComponents := slices.Clone(touchedComponents)
+	for _, comp := range existingComps {
+		if !slices.Contains(allComponents, comp) {
+			allComponents = append(allComponents, comp)
+		}
+	}
+
+	manifest := buildReleaseManifest(cfg, codename, allArchs, allComponents, allChecksums)
+	return publishReleaseManifest(ctx, backend, signer, cfg.Sign, codename, manifest)
+}
 
 func buildReleaseManifest(cfg *config.Config, codename string, archs, comps []string, indices []debian.IndexChecksum) *debian.ReleaseManifest {
 	suite := cfg.Suite

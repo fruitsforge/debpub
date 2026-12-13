@@ -39,6 +39,10 @@ This guide provides practical examples, common usage patterns, and advanced reci
   - [Reindexing All Components with GPG Signing (`--all-components`)](#reindexing-all-components-with-gpg-signing---all-components)
   - [Previewing Generated Indices (`--dry-run`)](#previewing-generated-indices---dry-run)
   - [Disaster Recovery Workflow (`reindex` + `validate`)](#disaster-recovery-workflow-reindex--validate)
+- [10. Removing Packages & Purging Pool Binaries (`debpub remove`)](#10-removing-packages--purging-pool-binaries-debpub-remove)
+  - [Removing a Specific Version & Architecture](#removing-a-specific-version--architecture)
+  - [Non-Interactive Removal in CI/CD (`-y`)](#non-interactive-removal-in-cicd--y)
+  - [Safe Pool Cleanup Across Multiple Distributions (`--purge`)](#safe-pool-cleanup-across-multiple-distributions---purge)
 
 ---
 
@@ -419,3 +423,51 @@ debpub reindex --storage s3 -b my-debian-repo -c bookworm --all-components --gpg
 # 2. Verify all Release checksums, GPG signatures, and pool/ package hashes
 debpub validate --storage s3 -b my-debian-repo -c bookworm --deep --verify-signature --keyring pubkey.asc
 ```
+
+---
+
+## 10. Removing Packages & Purging Pool Binaries (`debpub remove`)
+
+`debpub remove` (also available as `debpub delete` or `debpub rm`) safely deletes package stanzas from a distribution's `Packages` indices under distributed lock and regenerates compressed indices and `Release` / `InRelease` manifests.
+
+### Removing a Specific Version & Architecture
+
+Remove a single package version from `amd64` while keeping newer versions and other architectures intact. Without `-y`, `debpub` prints the matched stanzas and asks for confirmation before acquiring the lock:
+
+```bash
+debpub remove my-app \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --codename bookworm \
+  --component main \
+  --version 1.2.3 \
+  --arch amd64
+```
+
+### Non-Interactive Removal in CI/CD (`-y`)
+
+Pass `-y` (or `--yes`) in automated pipelines to skip the interactive confirmation prompt and remove all versions of a package across all architectures:
+
+```bash
+debpub rm my-app \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --codename bookworm-test \
+  --yes \
+  --gpg-key "support@example.com"
+```
+
+### Safe Pool Cleanup Across Multiple Distributions (`--purge`)
+
+By default, `debpub remove` only updates `dists/` metadata and leaves `.deb` binaries in `pool/` untouched. Pass `--purge` to delete unreferenced `.deb` files immediately:
+
+```bash
+debpub remove my-app \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --codename bookworm-test \
+  --purge \
+  -y
+```
+
+Before deleting any `.deb` binary, `debpub` scans all `Packages` indices across every distribution and component under `dists/`. If a binary was promoted to another distribution (e.g. via `debpub copy` from `bookworm-test` to `bookworm`), it is automatically retained until no index references it.
