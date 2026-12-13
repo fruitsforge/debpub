@@ -147,29 +147,33 @@ func (u *Uploader) Upload(ctx context.Context, opts UploadOptions) (*UploadRepor
 	// Reindex successfully uploaded/overwritten stanzas (even on partial worker failures so overwritten
 	// pool binaries stay in sync with Packages), plus any skipped .deb stanzas missing from the target index.
 	var reindexErr error
-	if !opts.DryRun && !opts.NoReindex && ctx.Err() == nil {
-		indexStanzas := slices.Clone(uploadedStanzas)
-		if len(skippedStanzas) > 0 {
-			missing, errCheck := u.filterUnindexedStanzas(ctx, component, skippedStanzas)
-			if errCheck != nil {
-				reindexErr = fmt.Errorf("upload: failed checking skipped packages in target index: %w", errCheck)
-			} else {
-				indexStanzas = append(indexStanzas, missing...)
+	if !opts.DryRun && !opts.NoReindex {
+		if ctx.Err() != nil {
+			reindexErr = fmt.Errorf("upload: reindex aborted: %w", context.Cause(ctx))
+		} else {
+			indexStanzas := slices.Clone(uploadedStanzas)
+			if len(skippedStanzas) > 0 {
+				missing, errCheck := u.filterUnindexedStanzas(ctx, component, skippedStanzas)
+				if errCheck != nil {
+					reindexErr = fmt.Errorf("upload: failed checking skipped packages in target index: %w", errCheck)
+				} else {
+					indexStanzas = append(indexStanzas, missing...)
+				}
 			}
-		}
-		if reindexErr == nil && len(indexStanzas) > 0 {
-			slog.InfoContext(ctx, "Rebuilding repository indices after upload",
-				"codename", u.cfg.Codename,
-				"component", component,
-				"packages", len(indexStanzas),
-			)
-			if err := updateIndicesAndRelease(ctx, u.cfg, u.storage, u.signer, indexStanzas); err != nil {
-				reindexErr = fmt.Errorf("upload: reindex failed: %w", err)
-			} else {
-				report.Reindexed = true
+			if reindexErr == nil && len(indexStanzas) > 0 {
+				slog.InfoContext(ctx, "Rebuilding repository indices after upload",
+					"codename", u.cfg.Codename,
+					"component", component,
+					"packages", len(indexStanzas),
+				)
+				if err := updateIndicesAndRelease(ctx, u.cfg, u.storage, u.signer, indexStanzas); err != nil {
+					reindexErr = fmt.Errorf("upload: reindex failed: %w", err)
+				} else {
+					report.Reindexed = true
+				}
+			} else if reindexErr == nil {
+				slog.InfoContext(ctx, "No new or unindexed Debian packages uploaded; skipping index regeneration")
 			}
-		} else if reindexErr == nil {
-			slog.InfoContext(ctx, "No new or unindexed Debian packages uploaded; skipping index regeneration")
 		}
 	}
 
@@ -396,18 +400,39 @@ func (u *Uploader) filterUnindexedStanzas(ctx context.Context, component string,
 	}
 	var missing []*debian.PackageStanza
 	for arch, list := range byArch {
-		idx, err := readBestPackagesIndex(ctx, u.storage, u.cfg.Codename, component, arch)
-		if err != nil {
-			if errors.Is(err, storage.ErrNotFound) {
-				missing = append(missing, list...)
-				continue
+		candidates := list
+		if !u.cfg.PreserveVersions {
+			bestByPkg := make(map[string]*debian.PackageStanza, len(list))
+			for _, s := range list {
+				if cur, ok := bestByPkg[s.Package]; !ok || debian.CompareVersions(s.Version, cur.Version) > 0 {
+					bestByPkg[s.Package] = s
+				}
 			}
+			candidates = make([]*debian.PackageStanza, 0, len(bestByPkg))
+			for _, s := range bestByPkg {
+				candidates = append(candidates, s)
+			}
+		}
+
+		idx, err := readBestPackagesIndex(ctx, u.storage, u.cfg.Codename, component, arch)
+		if err != nil && !errors.Is(err, storage.ErrNotFound) {
 			return nil, err
 		}
-		for _, s := range list {
-			if idx.Find(s.Package, s.Version) == nil {
-				missing = append(missing, s)
+		for _, s := range candidates {
+			if idx != nil {
+				if !u.cfg.PreserveVersions {
+					if latest := idx.Find(s.Package, ""); latest != nil && debian.CompareVersions(s.Version, latest.Version) <= 0 {
+						continue
+					}
+				} else if idx.Find(s.Package, s.Version) != nil {
+					continue
+				}
 			}
+			remotePkg, rerr := inspectStoredDeb(ctx, u.storage, s.Filename)
+			if rerr != nil {
+				return nil, fmt.Errorf("inspect existing remote pool file %s: %w", s.Filename, rerr)
+			}
+			missing = append(missing, packageToStanza(remotePkg, s.Filename))
 		}
 	}
 	return missing, nil
@@ -540,10 +565,6 @@ func (u *Uploader) uploadOne(ctx context.Context, workerID int, target uploadTar
 			"remote", target.remotePath,
 			"size", target.size,
 		)
-		var skippedStanza *debian.PackageStanza
-		if !opts.DryRun && !opts.Raw && !opts.NoReindex && target.pkg != nil {
-			skippedStanza = packageToStanza(target.pkg, target.remotePath)
-		}
 		return fileUploadOutcome{
 			result: UploadFileResult{
 				LocalPath:  target.localPath,
@@ -551,7 +572,6 @@ func (u *Uploader) uploadOne(ctx context.Context, workerID int, target uploadTar
 				Action:     action,
 				Size:       target.size,
 			},
-			stanza: skippedStanza,
 		}, nil
 	}
 

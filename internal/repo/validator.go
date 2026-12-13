@@ -215,15 +215,33 @@ func (v *Validator) validateDistribution(
 
 	// 2b. Verify payload parity when both Release and InRelease exist
 	if hasRelease && hasInRelease {
-		inRelM, errIn := debian.ParseRelease(inReleaseBytes)
-		relM, errRel := debian.ParseRelease(releaseBytes)
-		if errIn == nil && errRel == nil && !bytes.Equal(debian.GenerateRelease(inRelM), debian.GenerateRelease(relM)) {
+		inBody, errIn := debian.ExtractClearsignedBody(inReleaseBytes)
+		switch {
+		case errIn != nil:
 			dr.SignatureStatus = SignatureInvalid
 			addIssue(ValidationIssue{
 				Kind:    IssueSignatureInvalid,
 				Path:    inReleasePath,
-				Message: "InRelease signed payload does not match Release manifest content",
+				Message: fmt.Sprintf("InRelease clearsign structure invalid: %v", errIn),
 			})
+		case bytes.Contains(releaseBytes, []byte("-----BEGIN PGP")):
+			dr.SignatureStatus = SignatureInvalid
+			addIssue(ValidationIssue{
+				Kind:    IssueParseError,
+				Path:    releasePath,
+				Message: "plain Release file contains unexpected PGP armor",
+			})
+		default:
+			normIn := bytes.TrimRight(bytes.ReplaceAll(inBody, []byte("\r\n"), []byte("\n")), "\n")
+			normRel := bytes.TrimRight(bytes.ReplaceAll(releaseBytes, []byte("\r\n"), []byte("\n")), "\n")
+			if !bytes.Equal(normIn, normRel) {
+				dr.SignatureStatus = SignatureInvalid
+				addIssue(ValidationIssue{
+					Kind:    IssueSignatureInvalid,
+					Path:    inReleasePath,
+					Message: "InRelease signed payload does not match Release manifest content",
+				})
+			}
 		}
 	}
 

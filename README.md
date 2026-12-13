@@ -24,8 +24,8 @@ Managing Debian repositories in modern CI/CD pipelines (such as **GitHub Actions
 - 🚀 **Stateless Index Architecture**: The remote `Packages` manifest on S3, SFTP, or disk **is** the repository database. No LevelDB, SQLite, or state synchronization needed.
 - 🔒 **Distributed Locking (`--lock`)**: Safe concurrent writes from multiple independent CI/CD runners using atomic `.lock` metadata with configurable TTL, automatic stale lock recovery, and S3 conditional writes (`If-None-Match: "*"`).
 - 📦 **Modern Compression**: Native streaming generation and decompression of `Packages`, `Packages.gz`, **`Packages.bz2`**, and `Packages.xz`.
-- 🌐 **Multi-Storage Protocols**: First-class support for **AWS S3** (and S3-compatible endpoints like MinIO, Ceph, Cloudflare R2), **SFTP** (SSH key authentication for Linux servers), and **Local Filesystem** (`file://`).
-- 🖥️ **Embedded Repository Browser & REST API (`debpub serve`)**: Zero-dependency web server and interactive UI to browse packages, inspect metadata, filter versions, and sync indexes.
+- 🌐 **Multi-Storage Protocols**: First-class support for **AWS S3** (and S3-compatible endpoints like MinIO, Ceph, Cloudflare R2), **SFTP** (SSH key authentication with `known_hosts` host-key verification), and **Local Filesystem** (`file://`).
+- 🖥️ **Embedded Repository Browser & REST API (`debpub serve`)**: Zero-dependency, fully offline web server and interactive UI to browse packages, inspect metadata, filter versions, and sync indexes.
 - ✅ **Repository Integrity Validation (`debpub validate`)**: Verify `Release`/`InRelease` manifests, GPG signatures (`--verify-signature`, `--keyring`), compressed index checksums, and `pool/` binaries (`--deep`, `--json`).
 - 🔄 **Pool-Based Index Regeneration (`debpub reindex`)**: Rebuild `Packages*` (`.gz`, `.bz2`, `.xz`) and signed `Release`/`InRelease` manifests from scratch by scanning `.deb`/`.udeb`/`.ddeb` binaries in `pool/`, with `--all-components`, `--preserve-versions`, `--dry-run`, and distributed locking.
 - ⬇️ **Raw Package & Repository Downloads (`debpub download`)**: Pull `.deb`/`.udeb`/`.ddeb` packages or full repository cold backups (`--all`) concurrently from S3, SFTP, or disk—with regex filtering (`--include`/`--exclude`), flat export (`--flatten`), and optional checksum verification (`--verify`).
@@ -50,7 +50,7 @@ chmod +x /usr/local/bin/debpub
 ```
 
 #### Docker
-Run `debpub` inside any container pipeline with zero installation:
+Run `debpub` inside any container pipeline with zero installation (runs as a non-root `debpub` user with writable `/workspace`, `/home/debpub/.gnupg`, and `/home/debpub/.ssh` directories):
 
 ```bash
 docker run --rm -v $(pwd):/workspace ghcr.io/fruitsforge/debpub:latest publish --config debpub.json ./package.deb

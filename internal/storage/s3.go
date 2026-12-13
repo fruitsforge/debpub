@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -223,11 +222,9 @@ func (s *S3Backend) PutIfNotExist(ctx context.Context, path string, data []byte)
 			return ErrAlreadyExists
 		}
 
-		// Only fallback when endpoint explicitly reports NotImplemented (501)
+		// Fail closed on HTTP 501 NotImplemented so atomic locking is never silently weakened.
 		if errors.As(err, &respErr) && respErr.HTTPStatusCode() == 501 {
-			slog.WarnContext(ctx, "S3 endpoint does not support If-None-Match (501); falling back to legacy non-atomic locking",
-				"bucket", s.bucket, "key", key)
-			return s.putIfNotExistLegacy(ctx, path, data)
+			return fmt.Errorf("s3 conditional put: endpoint does not support If-None-Match (HTTP 501); pass --s3-legacy-locking to opt into non-atomic locking: %w", err)
 		}
 
 		return fmt.Errorf("s3 conditional put: %w", err)

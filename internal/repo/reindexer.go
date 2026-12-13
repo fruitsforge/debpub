@@ -92,9 +92,9 @@ func (r *Reindexer) Reindex(ctx context.Context, opts ReindexOptions) (*ReindexR
 		"dryRun", opts.DryRun,
 	)
 
-	// 1. Acquire distributed lock BEFORE scanning pool/ (skipped in --dry-run) to prevent TOCTOU lost updates.
+	// 1. Acquire distributed locks on pool/ and target codename BEFORE scanning pool/ (skipped in --dry-run).
 	if !opts.DryRun {
-		lockCtx, releaseLocks, err := acquireRepoLocks(ctx, r.cfg, r.storage, "debpub reindex", false, r.cfg.Codename)
+		lockCtx, releaseLocks, err := acquireRepoLocks(ctx, r.cfg, r.storage, "debpub reindex", true, r.cfg.Codename)
 		if err != nil {
 			return nil, fmt.Errorf("reindex: %w", err)
 		}
@@ -183,17 +183,25 @@ func (r *Reindexer) Reindex(ctx context.Context, opts ReindexOptions) (*ReindexR
 	slices.Sort(allArchs)
 	slices.Sort(allComponents)
 
-	// 5. Build Release manifest, then upload indices and Release (when not in --dry-run).
+	// 5. Build Release manifest (and pre-compute GPG signatures before mutating live Packages* files).
 	manifest := buildReleaseManifest(r.cfg, r.cfg.Codename, allArchs, allComponents, allIndexChecksums)
-	releaseBytes := debian.GenerateRelease(manifest)
+	var releaseBytes []byte
 
-	if !opts.DryRun {
+	if opts.DryRun {
+		releaseBytes = debian.GenerateRelease(manifest)
+	} else {
+		prepRelease, err := prepareReleasePayload(ctx, r.signer, r.cfg.Sign, manifest)
+		if err != nil {
+			return nil, fmt.Errorf("reindex: %w", err)
+		}
+		releaseBytes = prepRelease.releaseData
+
 		for _, item := range prepared {
 			if err := uploadIndexOutputs(ctx, r.storage, r.cfg.Codename, item.component, item.arch, item.outputs); err != nil {
 				return nil, fmt.Errorf("reindex: %w", err)
 			}
 		}
-		if err := publishReleaseManifest(ctx, r.storage, r.signer, r.cfg.Sign, r.cfg.Codename, manifest); err != nil {
+		if err := commitPreparedRelease(ctx, r.storage, r.cfg.Codename, prepRelease); err != nil {
 			return nil, fmt.Errorf("reindex: %w", err)
 		}
 		// 6. Prune obsolete Packages* indices under reindexed components that are no longer in Release.

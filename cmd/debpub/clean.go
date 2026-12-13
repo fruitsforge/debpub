@@ -103,7 +103,7 @@ Examples:
 
 			prompt := fmt.Sprintf("Proceed with deleting %d orphaned file(s) (%s)? [y/N]: ",
 				len(plan.Orphans), formatByteSize(plan.TotalBytes))
-			confirmed, err := confirmAction(cmd.InOrStdin(), errOut, prompt)
+			confirmed, err := confirmAction(ctx, cmd.InOrStdin(), errOut, prompt)
 			if err != nil {
 				return fmt.Errorf("confirmation prompt failed: %w", err)
 			}

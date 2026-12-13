@@ -183,6 +183,9 @@ func loadConfigWithPrecedence(cmd *cobra.Command) error {
 	applyStringIfNotChanged(cmd, "sftp-key", &cfg.SFTPKeyPath, fileCfg.SFTPKeyPath)
 	applyStringIfNotChanged(cmd, "sftp-known-hosts", &cfg.SFTPKnownHosts, fileCfg.SFTPKnownHosts)
 	applyBoolIfNotChanged(cmd, "sftp-insecure-ignore-host-key", &cfg.SFTPInsecureIgnoreHostKey, fileCfg.SFTPInsecureIgnoreHostKey)
+	if cfg.SFTPKnownHosts != "" {
+		cfg.SFTPInsecureIgnoreHostKey = false
+	}
 	applyBoolIfNotChanged(cmd, "lock", &cfg.LockEnabled, fileCfg.LockEnabled)
 	applyDurationIfNotChanged(cmd, "lock-timeout", &cfg.LockTimeout, fileCfg.LockTimeout)
 	applyDurationIfNotChanged(cmd, "lock-ttl", &cfg.LockTTL, fileCfg.LockTTL)

@@ -99,17 +99,17 @@ func NewSFTPBackend(ctx context.Context, opts SFTPOptions) (*SFTPBackend, error)
 	if err != nil {
 		return nil, fmt.Errorf("sftp: tcp dial error: %w", err)
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	} else {
-		_ = conn.SetDeadline(time.Now().Add(dialTimeout))
+	handshakeDeadline := time.Now().Add(dialTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(handshakeDeadline) {
+		handshakeDeadline = ctxDeadline
 	}
+	_ = conn.SetDeadline(handshakeDeadline)
+
 	clientConn, chans, reqs, err := ssh.NewClientConn(conn, addr, sshConfig)
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("sftp: ssh handshake error: %w", err)
 	}
-	_ = conn.SetDeadline(time.Time{})
 	sshClient := ssh.NewClient(clientConn, chans, reqs)
 
 	sftpClient, err := sftp.NewClient(sshClient)
@@ -117,6 +117,7 @@ func NewSFTPBackend(ctx context.Context, opts SFTPOptions) (*SFTPBackend, error)
 		_ = sshClient.Close()
 		return nil, fmt.Errorf("sftp: client init error: %w", err)
 	}
+	_ = conn.SetDeadline(time.Time{})
 
 	return &SFTPBackend{
 		opts:       opts,
@@ -126,20 +127,29 @@ func NewSFTPBackend(ctx context.Context, opts SFTPOptions) (*SFTPBackend, error)
 }
 
 func buildHostKeyCallback(ctx context.Context, opts SFTPOptions) (ssh.HostKeyCallback, error) {
+	if opts.KnownHostsPath != "" {
+		if opts.InsecureIgnoreHostKey {
+			slog.DebugContext(ctx, "SFTP known_hosts takes precedence; omitting insecure host key ignore",
+				"knownHostsPath", opts.KnownHostsPath)
+		}
+		cb, err := knownhosts.New(opts.KnownHostsPath)
+		if err != nil {
+			return nil, fmt.Errorf("sftp: load known_hosts %q: %w (specify --sftp-known-hosts or --sftp-insecure-ignore-host-key)", opts.KnownHostsPath, err)
+		}
+		return cb, nil
+	}
+
 	if opts.InsecureIgnoreHostKey {
 		slog.WarnContext(ctx, "SFTP SSH host key verification is disabled (--sftp-insecure-ignore-host-key); connections are vulnerable to MITM attacks",
 			"host", opts.Host, "port", opts.Port)
 		return ssh.InsecureIgnoreHostKey(), nil
 	}
 
-	khPath := opts.KnownHostsPath
-	if khPath == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, fmt.Errorf("sftp: resolve home directory for known_hosts: %w (specify --sftp-known-hosts or --sftp-insecure-ignore-host-key)", err)
-		}
-		khPath = filepath.Join(home, ".ssh", "known_hosts")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("sftp: resolve home directory for known_hosts: %w (specify --sftp-known-hosts or --sftp-insecure-ignore-host-key)", err)
 	}
+	khPath := filepath.Join(home, ".ssh", "known_hosts")
 
 	cb, err := knownhosts.New(khPath)
 	if err != nil {
@@ -163,7 +173,7 @@ func (s *SFTPBackend) Close() error {
 	return nil
 }
 
-func (s *SFTPBackend) resolve(filePath string) (string, error) {
+func (s *SFTPBackend) resolve(filePath string, allowRoot bool) (string, error) {
 	if strings.ContainsAny(filePath, "\x00\\") {
 		return "", fmt.Errorf("sftp storage: invalid path %q", filePath)
 	}
@@ -171,10 +181,13 @@ func (s *SFTPBackend) resolve(filePath string) (string, error) {
 	if clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
 		return "", fmt.Errorf("sftp storage: path %q escapes base directory", filePath)
 	}
-	if s.opts.BasePath == "" {
-		return clean, nil
+	if !allowRoot && clean == "." {
+		return "", fmt.Errorf("sftp storage: invalid object path %q", filePath)
 	}
 	base := path.Clean(s.opts.BasePath)
+	if s.opts.BasePath == "" || base == "." {
+		return clean, nil
+	}
 	if clean == "." {
 		return base, nil
 	}
@@ -191,7 +204,7 @@ func (s *SFTPBackend) Get(ctx context.Context, filePath string) (io.ReadCloser, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	fullPath, err := s.resolve(filePath)
+	fullPath, err := s.resolve(filePath, false)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +224,7 @@ func (s *SFTPBackend) Put(ctx context.Context, filePath string, data io.Reader, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	fullPath, err := s.resolve(filePath)
+	fullPath, err := s.resolve(filePath, false)
 	if err != nil {
 		return err
 	}
@@ -231,7 +244,7 @@ func (s *SFTPBackend) Put(ctx context.Context, filePath string, data io.Reader, 
 		return fmt.Errorf("sftp put create temp: %w", err)
 	}
 
-	if _, err := io.Copy(f, data); err != nil {
+	if _, err := io.Copy(f, ctxReader{ctx: ctx, r: data}); err != nil {
 		_ = f.Close()
 		_ = s.sftpClient.Remove(tmpPath)
 		return fmt.Errorf("sftp put copy: %w", err)
@@ -241,14 +254,32 @@ func (s *SFTPBackend) Put(ctx context.Context, filePath string, data io.Reader, 
 		return fmt.Errorf("sftp put close temp: %w", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		_ = s.sftpClient.Remove(tmpPath)
+		return err
+	}
+
 	// Posix rename (atomic overwrite on OpenSSH and compatible servers)
 	if err := s.sftpClient.PosixRename(tmpPath, fullPath); err != nil {
-		// Fallback to SFTP v3 Rename; if target already exists, remove then rename.
+		var statusErr *sftp.StatusError
+		if !errors.As(err, &statusErr) || statusErr.FxCode() != sftp.ErrSSHFxOpUnsupported {
+			_ = s.sftpClient.Remove(tmpPath)
+			return fmt.Errorf("sftp posix rename: %w", err)
+		}
+		// Fallback to SFTP v3 Rename only when posix-rename@openssh.com is unsupported.
 		if errFallback := s.sftpClient.Rename(tmpPath, fullPath); errFallback != nil {
-			_ = s.sftpClient.Remove(fullPath)
-			if errRetry := s.sftpClient.Rename(tmpPath, fullPath); errRetry != nil {
+			if st, statErr := s.sftpClient.Stat(fullPath); statErr == nil && !st.IsDir() {
+				if rmErr := s.sftpClient.Remove(fullPath); rmErr != nil {
+					_ = s.sftpClient.Remove(tmpPath)
+					return fmt.Errorf("sftp remove existing before rename: %w", rmErr)
+				}
+				if errRetry := s.sftpClient.Rename(tmpPath, fullPath); errRetry != nil {
+					_ = s.sftpClient.Remove(tmpPath)
+					return fmt.Errorf("sftp rename retry: %w", errRetry)
+				}
+			} else {
 				_ = s.sftpClient.Remove(tmpPath)
-				return fmt.Errorf("sftp rename: %w", errRetry)
+				return fmt.Errorf("sftp rename: %w", errFallback)
 			}
 		}
 	}
@@ -266,7 +297,7 @@ func (s *SFTPBackend) Delete(ctx context.Context, filePath string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	fullPath, err := s.resolve(filePath)
+	fullPath, err := s.resolve(filePath, false)
 	if err != nil {
 		return err
 	}
@@ -283,7 +314,7 @@ func (s *SFTPBackend) Exists(ctx context.Context, filePath string) (bool, error)
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	fullPath, err := s.resolve(filePath)
+	fullPath, err := s.resolve(filePath, false)
 	if err != nil {
 		return false, err
 	}
@@ -303,7 +334,7 @@ func (s *SFTPBackend) Size(ctx context.Context, filePath string) (int64, error) 
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	fullPath, err := s.resolve(filePath)
+	fullPath, err := s.resolve(filePath, false)
 	if err != nil {
 		return 0, err
 	}
@@ -323,7 +354,7 @@ func (s *SFTPBackend) List(ctx context.Context, prefix string) ([]string, error)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	fullPrefix, err := s.resolve(prefix)
+	fullPrefix, err := s.resolve(prefix, true)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +396,7 @@ func (s *SFTPBackend) PutIfNotExist(ctx context.Context, filePath string, data [
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	fullPath, err := s.resolve(filePath)
+	fullPath, err := s.resolve(filePath, false)
 	if err != nil {
 		return err
 	}

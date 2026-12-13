@@ -27,16 +27,17 @@ var (
 
 // Locker manages distributed lock acquisition, heartbeat renewal, and release.
 type Locker struct {
-	backend  storage.StorageBackend
-	lockPath string
-	holder   string
-	ttl      time.Duration
-	timeout  time.Duration
-	reason   string
-	metadata map[string]string
-	hbCancel context.CancelFunc
-	hbWG     sync.WaitGroup
-	mu       sync.Mutex
+	backend    storage.StorageBackend
+	lockPath   string
+	holder     string
+	ttl        time.Duration
+	timeout    time.Duration
+	reason     string
+	metadata   map[string]string
+	hbCancel   context.CancelFunc
+	lockCancel context.CancelCauseFunc
+	hbWG       sync.WaitGroup
+	mu         sync.Mutex
 }
 
 // LockerOptions configures Locker.
@@ -209,6 +210,7 @@ func (l *Locker) startHeartbeat(parentCtx context.Context, lockCancel context.Ca
 		l.hbCancel()
 	}
 	l.hbCancel = hbCancel
+	l.lockCancel = lockCancel
 	l.mu.Unlock()
 
 	interval := min(max(l.ttl/3, 100*time.Millisecond), max(l.ttl/2, time.Millisecond))
@@ -257,6 +259,9 @@ func (l *Locker) renewOnce(ctx context.Context) error {
 	}
 
 	now := time.Now().UTC()
+	if !currentInfo.ExpiresAt.IsZero() && !now.Before(currentInfo.ExpiresAt) {
+		return fmt.Errorf("lock already expired at %s", currentInfo.ExpiresAt.Format(time.RFC3339))
+	}
 	info := LockInfo{
 		Holder:    l.holder,
 		PID:       os.Getpid(),
@@ -279,12 +284,18 @@ func (l *Locker) renewOnce(ctx context.Context) error {
 // Release releases the lock and terminates the heartbeat routine.
 func (l *Locker) Release(ctx context.Context) error {
 	l.mu.Lock()
-	if l.hbCancel != nil {
-		l.hbCancel()
-		l.hbCancel = nil
-	}
+	hbCancel := l.hbCancel
+	l.hbCancel = nil
+	lockCancel := l.lockCancel
+	l.lockCancel = nil
 	l.mu.Unlock()
+	if hbCancel != nil {
+		hbCancel()
+	}
 	l.hbWG.Wait()
+	if lockCancel != nil {
+		defer lockCancel(nil)
+	}
 
 	slog.InfoContext(ctx, "Releasing repository lock", "lockPath", l.lockPath)
 

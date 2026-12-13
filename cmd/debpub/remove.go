@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"debpub/internal/debian"
 	"debpub/internal/logging"
 	"debpub/internal/repo"
 )
@@ -77,16 +78,23 @@ Examples:
 		remover := repo.NewRemover(cfg, backend, buildSigner())
 
 		if !removeYes {
-			planned, err := remover.PlanRemove(ctx, opts)
+			planned, err := remover.PlanRemoveTargets(ctx, opts)
 			if err != nil {
 				return err
+			}
+
+			plannedStanzas := make([]*debian.PackageStanza, 0, len(planned))
+			allowed := make([]repo.RemoveTarget, 0, len(planned))
+			for _, p := range planned {
+				plannedStanzas = append(plannedStanzas, p.Stanza)
+				allowed = append(allowed, p.Target)
 			}
 
 			errOut := cmd.ErrOrStderr()
 			if _, err := fmt.Fprintf(errOut, "The following package stanza(s) will be removed from %s/%s:\n", opts.Codename, opts.Component); err != nil {
 				return err
 			}
-			if err := writePackageTable(errOut, planned); err != nil {
+			if err := writePackageTable(errOut, plannedStanzas); err != nil {
 				return err
 			}
 			if opts.Purge {
@@ -95,7 +103,7 @@ Examples:
 				}
 			}
 
-			confirmed, err := confirmAction(cmd.InOrStdin(), errOut, "Proceed with removal? [y/N]: ")
+			confirmed, err := confirmAction(ctx, cmd.InOrStdin(), errOut, "Proceed with removal? [y/N]: ")
 			if err != nil {
 				return fmt.Errorf("confirmation prompt failed: %w", err)
 			}
@@ -105,14 +113,6 @@ Examples:
 				return nil
 			}
 
-			allowed := make([]repo.RemoveTarget, 0, len(planned))
-			for _, stanza := range planned {
-				allowed = append(allowed, repo.RemoveTarget{
-					Package:      stanza.Package,
-					Version:      stanza.Version,
-					Architecture: stanza.Architecture,
-				})
-			}
 			opts.AllowedTargets = allowed
 		}
 

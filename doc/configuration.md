@@ -22,7 +22,8 @@ To avoid repeating flags across CI/CD pipeline steps, `debpub` can be configured
   "gpg": {
     "sign": true,
     "key": "support@example.com",
-    "passphrase": ""
+    "passphrase": "",
+    "extra_args": []
   },
   "lock": {
     "enabled": true,
@@ -46,7 +47,9 @@ To avoid repeating flags across CI/CD pipeline steps, `debpub` can be configured
     "host": "repo.example.com",
     "port": 22,
     "user": "deployer",
-    "key": "~/.ssh/id_ed25519"
+    "key": "~/.ssh/id_ed25519",
+    "known_hosts": "~/.ssh/known_hosts",
+    "insecure_ignore_host_key": false
   }
 }
 ```
@@ -79,5 +82,7 @@ debpub publish --config debpub.json ./mypackage_1.0.0_amd64.deb
 - **Suite Fallback**: If `--suite` is omitted, it automatically defaults to the distribution `--codename`.
 - **GPG Auto-Sign**: Supplying `--gpg-key` automatically enables Release manifest signing (`--sign`) without requiring an explicit `-s` flag.
 - **SFTP User**: If `--sftp-user` is omitted, it automatically defaults to the invoking system user (`$USER`).
+- **SFTP Host Key Verification & Precedence**: SSH host keys are verified against `~/.ssh/known_hosts` by default. Supplying `--sftp-known-hosts` (or `sftp.known_hosts`) always takes precedence over `--sftp-insecure-ignore-host-key` (`insecure_ignore_host_key` is omitted whenever a `known_hosts` path is configured).
+- **S3 Conditional Locking**: Uses atomic `If-None-Match: "*"` conditional writes by default and fails closed if an S3-compatible endpoint returns HTTP `501 NotImplemented`. Explicitly set `"legacy_locking": true` (or `--s3-legacy-locking`) to opt into non-atomic check-then-put locking on legacy endpoints.
 - **Flexible Time Formats**: `--lock-timeout` and `--lock-ttl` accept both duration strings (e.g. `2m`, `120s`, `3m`, `180s`) and raw integer seconds without units (e.g. `120`, `180`).
 - **Auditable Logging**: When defaults or smart fallbacks are applied, `debpub` logs them to standard output for complete transparency in CI/CD pipelines.

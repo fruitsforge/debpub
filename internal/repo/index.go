@@ -147,20 +147,6 @@ func discoverComponentArchs(ctx context.Context, backend storage.StorageBackend,
 	return archs, nil
 }
 
-func readPackagesIndex(ctx context.Context, backend storage.StorageBackend, indexPath string) (*debian.Index, error) {
-	rc, err := backend.Get(ctx, indexPath)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rc.Close() }()
-
-	data, err := io.ReadAll(rc)
-	if err != nil {
-		return nil, err
-	}
-	return debian.ParseIndex(data)
-}
-
 func readBestPackagesIndex(ctx context.Context, backend storage.StorageBackend, codename, component, arch string) (*debian.Index, error) {
 	baseDir := path.Join("dists", codename, component, "binary-"+arch)
 	candidates := []string{"Packages", "Packages.gz", "Packages.bz2", "Packages.xz"}
@@ -435,6 +421,12 @@ func updateIndicesAndRelease(
 		}
 	}
 
+	// Prepare Release manifest and GPG signatures before mutating any live Packages* files.
+	prepRelease, err := prepareReleaseManifest(ctx, cfg, backend, signer, cfg.Codename, updatedRelPaths, allIndexChecksums, allArchs, allComponents)
+	if err != nil {
+		return err
+	}
+
 	// Upload all staged index variants.
 	for _, s := range staged {
 		if err := uploadIndexOutputs(ctx, backend, cfg.Codename, component, s.arch, s.outputs); err != nil {
@@ -442,6 +434,6 @@ func updateIndicesAndRelease(
 		}
 	}
 
-	// Preserve any pre-existing untouched indices under dists/<codename> and activate Release manifest.
-	return finalizeReleaseManifest(ctx, cfg, backend, signer, cfg.Codename, updatedRelPaths, allIndexChecksums, allArchs, allComponents)
+	// Activate prepared Release manifest and signatures.
+	return commitPreparedRelease(ctx, backend, cfg.Codename, prepRelease)
 }

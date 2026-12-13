@@ -50,9 +50,7 @@ Examples:
 		if err != nil {
 			return fmt.Errorf("storage backend error: %w", err)
 		}
-		if closer, ok := backend.(io.Closer); ok {
-			defer func() { _ = closer.Close() }()
-		}
+		defer closeStorageBackend(ctx, backend)
 
 		verifySig := validateVerifySig || validateKeyring != ""
 		verifier := debian.NewGPGVerifier(validateKeyring, cfg.GPGExtraArgs)

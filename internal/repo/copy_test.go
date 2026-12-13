@@ -67,7 +67,12 @@ func (m *mockSigner) SignDetached(_ context.Context, data []byte) ([]byte, error
 
 func (m *mockSigner) SignClear(_ context.Context, data []byte) ([]byte, error) {
 	m.clearCalled = true
-	return append([]byte("-----BEGIN PGP SIGNED MESSAGE-----\n\n"), data...), nil
+	out := append([]byte("-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n"), data...)
+	if len(out) > 0 && out[len(out)-1] != '\n' {
+		out = append(out, '\n')
+	}
+	out = append(out, []byte("-----BEGIN PGP SIGNATURE-----\nMOCK-SIGNATURE\n-----END PGP SIGNATURE-----\n")...)
+	return out, nil
 }
 
 func readStorageText(t *testing.T, backend storage.StorageBackend, p string) string {

@@ -124,8 +124,8 @@ type StorageBackend interface {
 }
 ```
 
-### 4.2 Distributed Lock Protocol (`internal/lock`)
-Locks are stored at `dists/<codename>/.lock` as JSON (`LockInfo`):
+### 4.2 Distributed Lock Protocol (`internal/lock`, `internal/repo/lock_protocol.go`)
+Locks are stored as JSON (`LockInfo`) at `pool/.lock` and `dists/<codename>/.lock` and acquired in a strict global deadlock-free order (`pool/.lock` first, then `dists/<codename>/.lock` sorted lexicographically):
 
 ```json
 {
@@ -139,8 +139,9 @@ Locks are stored at `dists/<codename>/.lock` as JSON (`LockInfo`):
 }
 ```
 
-- **Atomic acquisition**: Uses `PutIfNotExist` (`If-None-Match: "*"` on S3, `O_CREATE|O_EXCL` on local filesystem, exclusive creation on SFTP; optional `--s3-legacy-locking` fallback for older S3-compatible servers).
-- **Stale lock recovery**: When `ErrAlreadyExists` occurs, `Locker` reads `.lock` and checks `time.Now().After(ExpiresAt)`. Expired locks are broken and re-acquired; active locks are retried until `--lock-timeout`.
+- **Atomic acquisition**: Uses `PutIfNotExist` (`If-None-Match: "*"` on S3, atomic temp-file `os.Link` on local filesystem, `O_CREATE|O_EXCL` on SFTP). On S3, HTTP `501 NotImplemented` fails closed unless `--s3-legacy-locking` is explicitly enabled.
+- **Heartbeat & cancellation**: Active locks renew periodically via background heartbeats, rejecting renewal if `ExpiresAt` has already passed and cancelling the operation context (`ErrLockLost`) if ownership is lost. Each lock is released in reverse order with an independent bounded timeout.
+- **Stale lock recovery**: When `ErrAlreadyExists` occurs, `Locker` reads `.lock` and checks `time.Now().After(ExpiresAt)`. Expired locks are broken after a jittered recheck and re-acquired; active locks are retried until `--lock-timeout`.
 - **Backwards compatibility**: `LockInfo.UnmarshalJSON` also understands legacy `deb-s3` fields (`locked_by`, `timestamp`, `expiration`).
 
 ---
@@ -149,26 +150,24 @@ Locks are stored at `dists/<codename>/.lock` as JSON (`LockInfo`):
 
 ### 5.1 Staged Publishing (`debpub publish` → `Publisher.PublishDebFiles`)
 1. **Local Inspection & Sorting**: Stream-parse candidate `.deb`/`.udeb`/`.ddeb` archives in memory (`debian.ParseDebReader`), computing `Size`, `MD5`, `SHA1`, `SHA256`, and `SHA512`. Sort ascending by `deb-version(7)` so newer versions take precedence within a batch.
-2. **Acquire Lock**: Acquire `dists/<codename>/.lock` (when `--lock` is enabled).
+2. **Acquire Locks**: Acquire `pool/.lock` and `dists/<codename>/.lock` (when `--lock` is enabled).
 3. **Phase 1 — Pool Payload Upload**: Upload binaries to `pool/<component>/<prefix>/<package>/<package>_<version>_<arch>.deb` (using `lib<x>` prefix for `lib*` packages).
-4. **Phase 2 — Index Update & Compression**: For each affected architecture, read existing `Packages` (or start empty on `ErrNotFound`), merge stanzas respecting `--preserve-versions`, serialize, compress (`Packages`, `.gz`, `.bz2`, `.xz`), and upload all variants via `uploadCompressedIndex`.
-5. **Phase 3 — Release Activation**: Generate and upload `dists/<codename>/Release` (plus `Release.gpg` and `InRelease` if signing is enabled) via `publishReleaseManifest`.
-6. **Phase 4 — Lock Release**: Release `dists/<codename>/.lock` via deferred cleanup.
+4. **Phase 2 — Stage Indices & Prepare Release**: For each affected architecture, read existing `Packages*` (or start empty on `ErrNotFound`), merge stanzas respecting `--preserve-versions`, serialize, and compress (`Packages`, `.gz`, `.bz2`, `.xz`) in memory. Scan untouched indices and pre-compute `Release` + GPG signatures (`prepareReleaseManifest`) **before** mutating live `Packages*` files.
+5. **Phase 3 — Commit Indices & Release**: Upload all staged `Packages*` variants (`uploadIndexOutputs`), then commit `dists/<codename>/Release` (plus `Release.gpg` and `InRelease` if signing is enabled) via `commitPreparedRelease`.
+6. **Phase 4 — Lock Release**: Release locks in reverse order via deferred per-lock bounded cleanup.
 
 ### 5.2 Package Promotion / Copy (`debpub copy` → `Copier.CopyPackage`)
 Promotes packages between codenames and/or components with **zero pool binary uploads**:
-1. **Source Discovery & Lookup (Read-Only)**: Discover source architectures under `dists/<fromCodename>/<fromComponent>/` (or filter by `--arch`), read `Packages` indices, and locate matching stanzas via `Index.Find(pkg, version)` (exact `--version` or latest `deb-version(7)`).
-2. **Acquire Target Lock**: Acquire `dists/<toCodename>/.lock` on the **destination** codename.
-3. **Target Index Merge**: For each matched architecture, read the target `Packages` index, merge the stanza verbatim (preserving its original `Filename` and checksums in `pool/`), and upload all 4 compressed index variants.
-4. **Existing Target Index Preservation**: Scan `dists/<toCodename>/` (`collectExistingDistIndices`) so untouched pre-existing components and architectures remain registered in the rebuilt `Release` manifest.
-5. **Release Activation & Lock Release**: Publish (and optionally sign) `dists/<toCodename>/Release` (defaulting `Suite` to `--to-codename` unless `--suite` is explicitly set), then release the target lock.
+1. **Acquire Locks**: Acquire `pool/.lock` plus sorted `{FromCodename, ToCodename}` locks before reading source indices to prevent concurrent purge/clean races.
+2. **Source Discovery & Lookup**: Discover source architectures under `dists/<fromCodename>/<fromComponent>/` (or filter by `--arch`), read `Packages*` indices, and locate matching stanzas via `Index.Find(pkg, version)` (exact `--version` or latest `deb-version(7)`).
+3. **Target Index Staging & Release Preparation**: For each matched architecture, read the target `Packages*` index, merge the stanza verbatim (preserving its original `Filename` and checksums in `pool/`), compress all 4 variants in memory, scan untouched target indices, and pre-compute signed `Release` payloads via `prepareReleaseManifest`.
+4. **Commit & Lock Release**: Upload target `Packages*` variants, commit `dists/<toCodename>/Release` (and signatures), then release all locks in reverse order.
 
 ### 5.3 Embedded Web Browser & API (`debpub serve` → `internal/api`)
-`RepositoryManager` discovers codenames, components, architectures, and `Release`/`Packages*` indices (supporting plain, `.gz`, `.bz2`, `.xz`), caches them in memory with `sync.RWMutex`, and serves a JSON REST API alongside the embedded web UI over HTTP or HTTPS.
+`RepositoryManager` discovers codenames, components, architectures, and `Release`/`Packages*` indices (supporting plain, `.gz`, `.bz2`, `.xz`), serializes concurrent `SyncIndexes` runs via `syncMu` while keeping HTTP reads non-blocking under `sync.RWMutex`, evicts deleted metadata on partial syncs, and serves a JSON REST API alongside offline embedded web UI assets over HTTP or HTTPS.
 
 ### 5.4 Repository Reindexing from Pool (`debpub reindex` → `Reindexer.Reindex`)
 Rebuilds `dists/<codename>` metadata from scratch using `pool/` as the sole input:
-1. **Pool Discovery**: Scans `pool/<component>/` (or all components under `pool/` when `--all-components` is set) via `discoverPoolPackages`, filtering for `.deb`, `.udeb`, and `.ddeb` files. Fails with `ErrNoPoolPackages` if empty.
-2. **Streaming Inspection & Version Selection**: Streams each package through `inspectStoredDeb` (`debian.ParseDebReader`) to extract control fields and compute `Size`, `MD5`, `SHA1`, `SHA256`, and `SHA512`. Sorts stanzas ascending by `deb-version(7)` and merges into fresh per-architecture `debian.Index` instances respecting `--preserve-versions`.
-3. **Compression**: Generates `Packages`, `Packages.gz`, `Packages.bz2`, and `Packages.xz` variants plus checksums via `compressIndex`.
-4. **Dry-Run or Locked Commit**: In `--dry-run` mode, builds the `Release` manifest in memory without locking or uploading. Otherwise acquires `dists/<codename>/.lock`, uploads all index variants, preserves untouched components (in single-component mode) via `collectUntouchedComponentIndices`, publishes/signs `Release` (+ `Release.gpg` / `InRelease`), and releases the lock.
+1. **Lock Acquisition**: Unless `--dry-run` is set, acquires `pool/.lock` and `dists/<codename>/.lock` before scanning `pool/`.
+2. **Pool Discovery & Streaming Inspection**: Scans `pool/<component>/` (or all components under `pool/` when `--all-components` is set) via `discoverPoolPackages`, filtering for `.deb`, `.udeb`, and `.ddeb` files (failing with `ErrNoPoolPackages` if empty). Streams each package through `inspectStoredDeb` to extract control fields and checksums, merges into fresh per-architecture indices respecting `--preserve-versions`, and compresses all 4 variants.
+3. **Release Preparation & Commit**: In `--dry-run` mode, builds the `Release` manifest in memory without locking or uploading. Otherwise preserves untouched components via `collectUntouchedComponentIndices`, pre-computes `Release` and GPG signatures (`prepareReleasePayload`) before uploading `Packages*` variants, commits `Release` (+ `Release.gpg` / `InRelease`), prunes obsolete indices, and releases locks.

@@ -113,6 +113,9 @@ func ParseRelease(data []byte) (*ReleaseManifest, error) {
 	if len(paras) == 0 {
 		return nil, errors.New("debian: no paragraphs found in Release manifest")
 	}
+	if len(paras) > 1 {
+		return nil, fmt.Errorf("debian: unexpected extra paragraphs (%d) in Release manifest", len(paras))
+	}
 
 	p := paras[0]
 	manifest := &ReleaseManifest{
@@ -184,9 +187,10 @@ func ParseRelease(data []byte) (*ReleaseManifest, error) {
 	return manifest, nil
 }
 
-// stripPGPClearsign extracts the signed body from an OpenPGP clearsigned message (RFC 4880 §7).
-// If data does not begin with a clearsign header, it is returned unchanged.
-func stripPGPClearsign(data []byte) ([]byte, error) {
+// ExtractClearsignedBody strictly validates and extracts the signed body from an
+// OpenPGP clearsigned message (RFC 4880 §7). It requires data to begin directly with
+// "-----BEGIN PGP SIGNED MESSAGE-----" and rejects incomplete blocks or trailing content.
+func ExtractClearsignedBody(data []byte) ([]byte, error) {
 	const (
 		beginHeader = "-----BEGIN PGP SIGNED MESSAGE-----"
 		beginSig    = "-----BEGIN PGP SIGNATURE-----"
@@ -194,7 +198,7 @@ func stripPGPClearsign(data []byte) ([]byte, error) {
 	)
 
 	if !bytes.HasPrefix(data, []byte(beginHeader)) {
-		return data, nil
+		return nil, errors.New("missing leading PGP clearsign header")
 	}
 
 	scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -251,6 +255,25 @@ func stripPGPClearsign(data []byte) ([]byte, error) {
 	}
 
 	return out.Bytes(), nil
+}
+
+// stripPGPClearsign extracts the signed body from an OpenPGP clearsigned message (RFC 4880 §7).
+// Plain Release manifests without PGP armor are returned unchanged; inputs with content
+// prepended before PGP clearsign/signature headers are rejected.
+func stripPGPClearsign(data []byte) ([]byte, error) {
+	const (
+		beginHeader = "-----BEGIN PGP SIGNED MESSAGE-----"
+		beginSig    = "-----BEGIN PGP SIGNATURE-----"
+	)
+
+	if !bytes.HasPrefix(data, []byte(beginHeader)) {
+		if bytes.Contains(data, []byte(beginHeader)) || bytes.Contains(data, []byte(beginSig)) {
+			return nil, errors.New("unexpected content before PGP clearsign header")
+		}
+		return data, nil
+	}
+
+	return ExtractClearsignedBody(data)
 }
 
 func dedupeStrings(s []string) []string {

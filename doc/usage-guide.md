@@ -81,6 +81,9 @@ debpub publish \
   ./mypackage_1.0.0_amd64.deb
 ```
 
+> [!NOTE]
+> `debpub` uses atomic S3 conditional writes (`If-None-Match: "*"`) for distributed locking by default and fails closed if an older S3-compatible server returns HTTP `501 NotImplemented`. On legacy endpoints that do not support `If-None-Match`, pass `--s3-legacy-locking` explicitly.
+
 ### AWS Profile and Explicit Region
 
 Specify custom AWS profiles and regions directly via flags:
@@ -122,10 +125,14 @@ debpub publish \
   --sftp-host repo.internal.net \
   --sftp-user deployer \
   --sftp-key ~/.ssh/id_ed25519 \
+  --sftp-known-hosts ~/.ssh/known_hosts \
   --prefix /var/www/debian \
   --codename stable \
   ./mypackage_1.0.0_amd64.deb
 ```
+
+> [!NOTE]
+> SFTP verifies server host keys against `~/.ssh/known_hosts` by default. Specifying `--sftp-known-hosts` always takes precedence over `--sftp-insecure-ignore-host-key`. Only use `--sftp-insecure-ignore-host-key` in ephemeral CI or local test environments.
 
 ---
 
@@ -369,7 +376,7 @@ debpub upload \
 ```
 
 > [!TIP]
-> When `--no-reindex` is passed, `--codename` is not required and no distributed lock or `dists/` metadata writes occur. Omit `--no-reindex` with `--raw` to mirror the directory tree and index any uploaded `.deb` files under their raw remote paths.
+> When `--no-reindex` is passed, `--codename` is not required and no `dists/` metadata writes occur (`pool/.lock` is still acquired when `--lock` is enabled to coordinate with concurrent `clean` runs). Omit `--no-reindex` with `--raw` to mirror the directory tree and index any uploaded `.deb` files under their raw remote paths.
 
 ---
 
@@ -435,7 +442,7 @@ debpub validate --storage s3 -b my-debian-repo -c bookworm --deep --verify-signa
 
 ### Removing a Specific Version & Architecture
 
-Remove a single package version from `amd64` while keeping newer versions and other architectures intact. Without `-y`, `debpub` prints the matched stanzas and asks for confirmation before acquiring the lock:
+Remove a single package version from `amd64` while keeping newer versions and other architectures intact. Without `-y`, `debpub` prints the matched stanzas and asks for confirmation (cancellable with `Ctrl+C`) before acquiring locks, removing only the exact confirmed stanzas:
 
 ```bash
 debpub remove my-app \

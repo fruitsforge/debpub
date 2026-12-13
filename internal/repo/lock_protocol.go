@@ -46,12 +46,13 @@ func acquireRepoLocks(
 
 	var acquired []*lock.Locker
 	releaseAll := func() {
-		relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockReleaseTimeout)
-		defer cancel()
+		baseCtx := context.WithoutCancel(ctx)
 		for _, l := range slices.Backward(acquired) {
+			relCtx, cancel := context.WithTimeout(baseCtx, lockReleaseTimeout)
 			if err := l.Release(relCtx); err != nil {
 				slog.WarnContext(relCtx, "Failed releasing repository lock", "reason", reason, "err", err)
 			}
+			cancel()
 		}
 	}
 
@@ -113,12 +114,13 @@ func acquirePoolAndAllDistLocks(
 
 	var acquired []*lock.Locker
 	releaseAll := func() {
-		relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockReleaseTimeout)
-		defer cancel()
+		baseCtx := context.WithoutCancel(ctx)
 		for _, l := range slices.Backward(acquired) {
+			relCtx, cancel := context.WithTimeout(baseCtx, lockReleaseTimeout)
 			if err := l.Release(relCtx); err != nil {
 				slog.WarnContext(relCtx, "Failed releasing repository lock", "reason", reason, "err", err)
 			}
+			cancel()
 		}
 	}
 

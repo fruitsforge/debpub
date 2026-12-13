@@ -67,7 +67,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system debpub \
-    && useradd --system --gid debpub --create-home debpub
+    && useradd --system --gid debpub --create-home debpub \
+    && mkdir -p /workspace /home/debpub/.gnupg /home/debpub/.ssh \
+    && chown -R debpub:debpub /workspace /home/debpub \
+    && chmod 0700 /home/debpub/.gnupg /home/debpub/.ssh
 
 COPY --from=builder /bin/debpub /usr/local/bin/debpub
 

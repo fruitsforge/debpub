@@ -56,6 +56,10 @@ func (v *GPGVerifier) VerifyDetached(ctx context.Context, data, signature []byte
 
 // VerifyClear verifies an inline clearsigned InRelease manifest.
 func (v *GPGVerifier) VerifyClear(ctx context.Context, inRelease []byte) error {
+	if _, err := ExtractClearsignedBody(inRelease); err != nil {
+		return fmt.Errorf("gpg verify InRelease: invalid clearsign envelope: %w", err)
+	}
+
 	workDir, err := os.MkdirTemp("", "debpub-gpg-verify-*")
 	if err != nil {
 		return fmt.Errorf("gpg verify temp dir: %w", err)

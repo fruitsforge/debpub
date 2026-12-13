@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
 	"slices"
 
 	"debpub/internal/config"
@@ -75,17 +74,16 @@ func (q *Querier) ListPackages(ctx context.Context, opts ListOptions) ([]*debian
 	seen := make(map[string]bool)
 
 	for _, arch := range archs {
-		indexPath := path.Join("dists", opts.Codename, opts.Component, "binary-"+arch, "Packages")
-		idx, err := readPackagesIndex(ctx, q.storage, indexPath)
+		idx, err := readBestPackagesIndex(ctx, q.storage, opts.Codename, opts.Component, arch)
 		if err != nil {
 			if errors.Is(err, storage.ErrNotFound) {
-				slog.DebugContext(ctx, "Packages index not found; skipping architecture", "path", indexPath, "arch", arch)
+				slog.DebugContext(ctx, "Packages index not found; skipping architecture", "codename", opts.Codename, "component", opts.Component, "arch", arch)
 				continue
 			}
-			return nil, fmt.Errorf("query: failed reading index %s: %w", indexPath, err)
+			return nil, fmt.Errorf("query: failed reading index for %s/%s/%s: %w", opts.Codename, opts.Component, arch, err)
 		}
 
-		slog.DebugContext(ctx, "Loaded Packages index for query", "path", indexPath, "arch", arch, "packages", len(idx.Packages))
+		slog.DebugContext(ctx, "Loaded Packages index for query", "codename", opts.Codename, "component", opts.Component, "arch", arch, "packages", len(idx.Packages))
 
 		for _, stanza := range idx.Packages {
 			if !matchName(stanza.Package) {
@@ -140,14 +138,13 @@ func (q *Querier) ShowPackage(ctx context.Context, opts ShowOptions) ([]*debian.
 	seen := make(map[string]bool)
 
 	for _, arch := range archs {
-		indexPath := path.Join("dists", opts.Codename, opts.Component, "binary-"+arch, "Packages")
-		idx, err := readPackagesIndex(ctx, q.storage, indexPath)
+		idx, err := readBestPackagesIndex(ctx, q.storage, opts.Codename, opts.Component, arch)
 		if err != nil {
 			if errors.Is(err, storage.ErrNotFound) {
-				slog.DebugContext(ctx, "Packages index not found; skipping architecture", "path", indexPath, "arch", arch)
+				slog.DebugContext(ctx, "Packages index not found; skipping architecture", "codename", opts.Codename, "component", opts.Component, "arch", arch)
 				continue
 			}
-			return nil, fmt.Errorf("query: failed reading index %s: %w", indexPath, err)
+			return nil, fmt.Errorf("query: failed reading index for %s/%s/%s: %w", opts.Codename, opts.Component, arch, err)
 		}
 
 		stanza := idx.Find(opts.Package, opts.Version)

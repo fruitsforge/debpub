@@ -99,7 +99,7 @@ func (c *Cleaner) Clean(ctx context.Context, opts CleanOptions) (*CleanResult, e
 	}
 
 	var allowedSet map[string]bool
-	if len(opts.AllowedPaths) > 0 {
+	if opts.AllowedPaths != nil {
 		allowedSet = make(map[string]bool, len(opts.AllowedPaths))
 		for _, p := range opts.AllowedPaths {
 			allowedSet[p] = true

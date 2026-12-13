@@ -81,7 +81,16 @@ func (c *Copier) CopyPackage(ctx context.Context, opts CopyOptions) (*CopyResult
 		return nil, fmt.Errorf("%w: %s/%s", ErrSameSourceAndTarget, opts.FromCodename, opts.FromComponent)
 	}
 
-	// 1. Discover source architectures and locate matching package stanzas before acquiring lock.
+	// 1. Acquire distributed locks on pool/ plus source and target codenames in global sorted order
+	// before reading source indices so concurrent purges/cleaners cannot race.
+	lockCtx, releaseLocks, err := acquireRepoLocks(ctx, c.cfg, c.storage, "debpub copy", true, opts.FromCodename, opts.ToCodename)
+	if err != nil {
+		return nil, fmt.Errorf("copy: %w", err)
+	}
+	defer releaseLocks()
+	ctx = lockCtx
+
+	// 2. Discover source architectures and locate matching package stanzas under lock.
 	archs, err := discoverComponentArchs(ctx, c.storage, opts.FromCodename, opts.FromComponent, opts.Architecture)
 	if err != nil {
 		return nil, fmt.Errorf("copy: failed discovering source architectures: %w", err)
@@ -117,14 +126,6 @@ func (c *Copier) CopyPackage(ctx context.Context, opts CopyOptions) (*CopyResult
 		return nil, fmt.Errorf("%w: package=%q version=%q arch=%q in %s/%s",
 			ErrPackageNotFound, opts.Package, opts.Version, opts.Architecture, opts.FromCodename, opts.FromComponent)
 	}
-
-	// 2. Acquire distributed lock on the TARGET codename.
-	lockCtx, releaseLocks, err := acquireRepoLocks(ctx, c.cfg, c.storage, "debpub copy", false, opts.ToCodename)
-	if err != nil {
-		return nil, fmt.Errorf("copy: %w", err)
-	}
-	defer releaseLocks()
-	ctx = lockCtx
 
 	// 3. Stage and upload target Packages indices and all compressed variants.
 	type stagedCopyArch struct {
@@ -170,14 +171,19 @@ func (c *Copier) CopyPackage(ctx context.Context, opts CopyOptions) (*CopyResult
 		}
 	}
 
+	// 4. Prepare target Release manifest and GPG signatures before mutating live Packages* files.
+	prepRelease, err := prepareReleaseManifest(ctx, c.cfg, c.storage, c.signer, opts.ToCodename, updatedRelPaths, allIndexChecksums, allArchs, allComponents)
+	if err != nil {
+		return nil, fmt.Errorf("copy: %w", err)
+	}
+
 	for _, s := range staged {
 		if err := uploadIndexOutputs(ctx, c.storage, opts.ToCodename, opts.ToComponent, s.arch, s.outputs); err != nil {
 			return nil, fmt.Errorf("copy: %w", err)
 		}
 	}
 
-	// 4. Preserve any pre-existing untouched indices and activate target Release manifest.
-	if err := finalizeReleaseManifest(ctx, c.cfg, c.storage, c.signer, opts.ToCodename, updatedRelPaths, allIndexChecksums, allArchs, allComponents); err != nil {
+	if err := commitPreparedRelease(ctx, c.storage, opts.ToCodename, prepRelease); err != nil {
 		return nil, fmt.Errorf("copy: %w", err)
 	}
 

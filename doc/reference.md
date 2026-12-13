@@ -27,7 +27,7 @@ debpub publish [flags] <file.deb|pattern|directory...>
 | `--prefix` | | string | `""` | S3 or remote directory path prefix |
 | `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
 | `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs (required for MinIO) |
-| `--s3-legacy-locking` | | boolean | `false` | Use check-then-put locking instead of S3 conditional writes |
+| `--s3-legacy-locking` | | boolean | `false` | Opt into non-atomic check-then-put locking for older S3 endpoints that return HTTP `501` on `If-None-Match` |
 | `--s3-profile` | | string | | AWS profile name to use for credentials and configuration |
 | `--s3-region` | | string | | AWS region for S3 bucket (e.g. `us-east-1`, `eu-central-1`) |
 | `--sftp-host` | | string | *(Required for SFTP)* | SFTP server hostname or IP address |
@@ -35,6 +35,8 @@ debpub publish [flags] <file.deb|pattern|directory...>
 | `--sftp-user` | | string | `$USER` | SFTP username (defaults to current system user) |
 | `--sftp-password` | | string | | SFTP password |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-known-hosts` | | string | `~/.ssh/known_hosts` | Path to SSH `known_hosts` file for host key verification (takes precedence over `--sftp-insecure-ignore-host-key`) |
+| `--sftp-insecure-ignore-host-key` | | boolean | `false` | Disable SSH host key verification (insecure; ephemeral CI/testing only; omitted when `--sftp-known-hosts` is set) |
 | `--preserve-versions` | | boolean | `true` | Keep older package versions in index rather than replacing |
 | `--lock` | | boolean | `true` | Enable distributed repository locking |
 | `--lock-timeout` | | duration | `2m` | Max wait time for lock (accepts `2m`, `120s`, or `120`) |
@@ -82,13 +84,15 @@ debpub serve [flags]
 | `--sftp-port` | | int | `22` | SFTP port |
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-known-hosts` | | string | `~/.ssh/known_hosts` | Path to SSH `known_hosts` file for host key verification (takes precedence over `--sftp-insecure-ignore-host-key`) |
+| `--sftp-insecure-ignore-host-key` | | boolean | `false` | Disable SSH host key verification (insecure; ephemeral CI/testing only; omitted when `--sftp-known-hosts` is set) |
 | `--sftp-password` | | string | | SFTP password |
 
 ---
 
 ## 3. `debpub validate` (alias: `verify`)
 
-Inspects the Debian repository metadata and binary payloads on the configured storage backend (`s3`, `sftp`, or `file`) and verifies `Release` / `InRelease` manifests, GPG signatures, `Packages*` index checksums (`MD5Sum`, `SHA1`, `SHA256`, `SHA512`), and referenced `.deb` files in `pool/`.
+Inspects the Debian repository metadata and binary payloads on the configured storage backend (`s3`, `sftp`, or `file`) and verifies `Release` / `InRelease` manifests (including strict OpenPGP clearsign framing and payload parity), GPG signatures, `Packages*` index checksums (`MD5Sum`, `SHA1`, `SHA256`, `SHA512`), and referenced `.deb` files in `pool/`.
 
 Exits with code `0` when the repository is valid and non-zero (`1`) on any integrity or signature failure.
 
@@ -133,6 +137,8 @@ debpub verify --config debpub.json --json
 | `--sftp-port` | | int | `22` | SFTP port |
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-known-hosts` | | string | `~/.ssh/known_hosts` | Path to SSH `known_hosts` file for host key verification (takes precedence over `--sftp-insecure-ignore-host-key`) |
+| `--sftp-insecure-ignore-host-key` | | boolean | `false` | Disable SSH host key verification (insecure; ephemeral CI/testing only; omitted when `--sftp-known-hosts` is set) |
 | `--sftp-password` | | string | | SFTP password |
 
 ---
@@ -205,6 +211,8 @@ debpub download --dir /var/www/repos/apt --include 'amd64\.deb$' --exclude 'dbgs
 | `--sftp-port` | | int | `22` | SFTP port |
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-known-hosts` | | string | `~/.ssh/known_hosts` | Path to SSH `known_hosts` file for host key verification (takes precedence over `--sftp-insecure-ignore-host-key`) |
+| `--sftp-insecure-ignore-host-key` | | boolean | `false` | Disable SSH host key verification (insecure; ephemeral CI/testing only; omitted when `--sftp-known-hosts` is set) |
 | `--sftp-password` | | string | | SFTP password |
 
 ---
@@ -216,8 +224,8 @@ Bulk uploads local Debian packages (`.deb`, `.udeb`, `.ddeb`) or raw directory s
 ### Routing & Sync Modes
 - **Default (Canonical `pool/` routing)**: Collects `.deb`/`.udeb`/`.ddeb` files from paths, directories, or globs, inspects control metadata, and uploads each package to `pool/<component>/<prefix>/<package>/<filename>`.
 - **`--raw`**: Mirrors the local directory hierarchy directly to the remote prefix (including non-`.deb` files). When reindexing is enabled, any uploaded `.deb` files are indexed with their raw remote path as `Filename:`.
-- **Overwrite protection**: Existing remote objects are skipped by default (`--overwrite=false`). Pass `--overwrite` to replace existing files and update their checksums in `Packages*` and `Release`.
-- **Index coordination**: By default acquires the distributed lock (when `--lock` is enabled), merges uploaded/overwritten packages into `Packages*`, preserves untouched architectures/components in `dists/<codename>`, and activates `Release` (plus `Release.gpg`/`InRelease` if signing is enabled). Pass `--no-reindex` to sync files without locking or modifying `dists/`.
+- **Overwrite protection**: Existing remote objects are skipped by default (`--overwrite=false`); if a skipped pool binary is missing from the target index, it is indexed using the remote pool file's checksums without downgrading newer indexed versions when `--preserve-versions=false`. Pass `--overwrite` to replace existing files and update their checksums in `Packages*` and `Release`.
+- **Index coordination**: By default acquires `pool/.lock` and `dists/<codename>/.lock` (when `--lock` is enabled), merges uploaded/overwritten packages into `Packages*`, prepares and signs `Release` before uploading live index variants, preserves untouched architectures/components in `dists/<codename>`, and activates `Release` (plus `Release.gpg`/`InRelease` if signing is enabled). Pass `--no-reindex` to skip `dists/` metadata updates (still locking `pool/.lock` when `--lock` is enabled).
 
 ### Usage
 ```bash
@@ -262,7 +270,7 @@ debpub upload --dir /var/www/repos/apt -c bookworm --json ./dist/
 | `--prefix` | | string | `""` | S3 or remote directory path prefix |
 | `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
 | `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs (required for MinIO) |
-| `--s3-legacy-locking` | | boolean | `false` | Use check-then-put locking instead of S3 conditional writes |
+| `--s3-legacy-locking` | | boolean | `false` | Opt into non-atomic check-then-put locking for older S3 endpoints that return HTTP `501` on `If-None-Match` |
 | `--s3-profile` | | string | | AWS profile name for S3 credentials |
 | `--s3-region` | | string | | AWS region for S3 bucket |
 | `--sftp-host` | | string | *(Required for SFTP)* | SFTP server hostname or IP address |
@@ -270,6 +278,8 @@ debpub upload --dir /var/www/repos/apt -c bookworm --json ./dist/
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-password` | | string | | SFTP password |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-known-hosts` | | string | `~/.ssh/known_hosts` | Path to SSH `known_hosts` file for host key verification (takes precedence over `--sftp-insecure-ignore-host-key`) |
+| `--sftp-insecure-ignore-host-key` | | boolean | `false` | Disable SSH host key verification (insecure; ephemeral CI/testing only; omitted when `--sftp-known-hosts` is set) |
 | `--preserve-versions` | | boolean | `true` | Keep older package versions in index rather than replacing |
 | `--lock` | | boolean | `true` | Enable distributed repository locking during reindex |
 | `--lock-timeout` | | duration | `2m` | Max wait time for lock (accepts `2m`, `120s`, or `120`) |
@@ -293,7 +303,7 @@ Rebuilds Debian repository metadata (`Packages`, `Packages.gz`, `Packages.bz2`, 
 - **Version selection**: Applies `--preserve-versions` (`true` keeps all versions per architecture; `false` retains only the highest Debian version per package and architecture according to `deb-version(7)`).
 - **Component scope**: In single-component mode (`--all-components=false`), untouched components already present under `dists/<codename>/` are preserved in the regenerated `Release` manifest, while stale architectures within the reindexed component are dropped. With `--all-components`, `Release` is rebuilt strictly from `pool/`.
 - **Empty pool protection**: Returns an error if no `.deb`, `.udeb`, or `.ddeb` files are found under the scanned `pool/` prefix(es), preventing accidental overwrites with empty indices.
-- **Locking & dry-run**: Acquires the distributed repository lock (when `--lock` is enabled) before uploading indices and `Release`. When `--dry-run` is set, no lock is acquired and nothing is uploaded; generated `Packages` and `Release` contents are printed to `stdout`.
+- **Locking & dry-run**: Acquires `pool/.lock` and `dists/<codename>/.lock` (when `--lock` is enabled) before scanning `pool/`, and prepares/signs `Release` before mutating live `Packages*` indices. When `--dry-run` is set, no lock is acquired and nothing is uploaded; generated `Packages` and `Release` contents are printed to `stdout`.
 
 ### Usage
 ```bash
@@ -331,7 +341,7 @@ debpub reindex --dir /var/www/repos/apt -c bookworm --preserve-versions=false
 | `--prefix` | | string | `""` | S3 or remote directory path prefix |
 | `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
 | `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs (required for MinIO) |
-| `--s3-legacy-locking` | | boolean | `false` | Use check-then-put locking instead of S3 conditional writes |
+| `--s3-legacy-locking` | | boolean | `false` | Opt into non-atomic check-then-put locking for older S3 endpoints that return HTTP `501` on `If-None-Match` |
 | `--s3-profile` | | string | | AWS profile name for S3 credentials |
 | `--s3-region` | | string | | AWS region for S3 bucket |
 | `--sftp-host` | | string | *(Required for SFTP)* | SFTP server hostname or IP address |
@@ -339,6 +349,8 @@ debpub reindex --dir /var/www/repos/apt -c bookworm --preserve-versions=false
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-password` | | string | | SFTP password |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-known-hosts` | | string | `~/.ssh/known_hosts` | Path to SSH `known_hosts` file for host key verification (takes precedence over `--sftp-insecure-ignore-host-key`) |
+| `--sftp-insecure-ignore-host-key` | | boolean | `false` | Disable SSH host key verification (insecure; ephemeral CI/testing only; omitted when `--sftp-known-hosts` is set) |
 | `--preserve-versions` | | boolean | `true` | Keep older package versions in index rather than keeping only the latest per architecture |
 | `--lock` | | boolean | `true` | Enable distributed repository locking during index and manifest updates |
 | `--lock-timeout` | | duration | `2m` | Max wait time for lock (accepts `2m`, `120s`, or `120`) |
@@ -360,8 +372,8 @@ Removes one or more versions of a Debian package from the target distribution's 
 
 ### Behavior
 - **Target filtering**: Matches `<package-name>` across all discovered architectures in `--codename`/`--component` by default. Narrow the scope with `--version <ver>` and/or `--arch <arch>`.
-- **Confirmation**: When `-y` / `--yes` is not passed, `debpub remove` performs a read-only discovery, prints the matched package table to `stderr`, and prompts for confirmation (`[y/N]`) before acquiring the distributed lock.
-- **Distributed locking**: Acquires `dists/<codename>/.lock` (when `--lock` is enabled) before mutating indices and releases it automatically on completion.
+- **Confirmation**: When `-y` / `--yes` is not passed, `debpub remove` performs a read-only discovery, prints the matched package table to `stderr`, and prompts for confirmation (`[y/N]`, cancellable via `Ctrl+C`) before acquiring locks. Confirmed removals are strictly scoped to the exact package stanzas shown in the prompt.
+- **Distributed locking**: Acquires `dists/<codename>/.lock` (or `pool/.lock` plus all active `dists/<codename>/.lock` locks when `--purge` is set) before mutating indices and releases locks automatically on completion. `Release` signing is validated before overwriting live `Packages*` files.
 - **Safe pool purging (`--purge`)**: After updating the target `Packages` indices and `Release`, scans every `Packages` index across all distributions, components, and architectures under `dists/`. Only `.deb` binaries in `pool/` that are no longer referenced anywhere in the repository are deleted; shared binaries are retained.
 
 ### Usage
@@ -401,7 +413,7 @@ debpub rm my-app -c bookworm -m contrib --version 1.0.0 --purge -y --gpg-key "su
 | `--prefix` | | string | `""` | S3 or remote directory path prefix |
 | `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
 | `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs (required for MinIO) |
-| `--s3-legacy-locking` | | boolean | `false` | Use check-then-put locking instead of S3 conditional writes |
+| `--s3-legacy-locking` | | boolean | `false` | Opt into non-atomic check-then-put locking for older S3 endpoints that return HTTP `501` on `If-None-Match` |
 | `--s3-profile` | | string | | AWS profile name for S3 credentials |
 | `--s3-region` | | string | | AWS region for S3 bucket |
 | `--sftp-host` | | string | *(Required for SFTP)* | SFTP server hostname or IP address |
@@ -409,6 +421,8 @@ debpub rm my-app -c bookworm -m contrib --version 1.0.0 --purge -y --gpg-key "su
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-password` | | string | | SFTP password |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-known-hosts` | | string | `~/.ssh/known_hosts` | Path to SSH `known_hosts` file for host key verification (takes precedence over `--sftp-insecure-ignore-host-key`) |
+| `--sftp-insecure-ignore-host-key` | | boolean | `false` | Disable SSH host key verification (insecure; ephemeral CI/testing only; omitted when `--sftp-known-hosts` is set) |
 | `--lock` | | boolean | `true` | Enable distributed repository locking during removal |
 | `--lock-timeout` | | duration | `2m` | Max wait time for lock (accepts `2m`, `120s`, or `120`) |
 | `--lock-ttl` | | duration | `3m` | Lock expiration TTL before being marked stale (accepts `3m`, `180s`, or `180`) |
@@ -465,7 +479,7 @@ debpub gc --config debpub.json -y
 | `--prefix` | | string | `""` | S3 or remote directory path prefix |
 | `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
 | `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs (required for MinIO) |
-| `--s3-legacy-locking` | | boolean | `false` | Use check-then-put locking instead of S3 conditional writes |
+| `--s3-legacy-locking` | | boolean | `false` | Opt into non-atomic check-then-put locking for older S3 endpoints that return HTTP `501` on `If-None-Match` |
 | `--s3-profile` | | string | | AWS profile name for S3 credentials |
 | `--s3-region` | | string | | AWS region for S3 bucket |
 | `--sftp-host` | | string | *(Required for SFTP)* | SFTP server hostname or IP address |
@@ -473,6 +487,8 @@ debpub gc --config debpub.json -y
 | `--sftp-user` | | string | `$USER` | SFTP username |
 | `--sftp-password` | | string | | SFTP password |
 | `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--sftp-known-hosts` | | string | `~/.ssh/known_hosts` | Path to SSH `known_hosts` file for host key verification (takes precedence over `--sftp-insecure-ignore-host-key`) |
+| `--sftp-insecure-ignore-host-key` | | boolean | `false` | Disable SSH host key verification (insecure; ephemeral CI/testing only; omitted when `--sftp-known-hosts` is set) |
 | `--lock` | | boolean | `true` | Enable distributed repository locking during deletion |
 | `--lock-timeout` | | duration | `2m` | Max wait time for lock (accepts `2m`, `120s`, or `120`) |
 | `--lock-ttl` | | duration | `3m` | Lock expiration TTL before being marked stale (accepts `3m`, `180s`, or `180`) |

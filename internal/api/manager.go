@@ -26,6 +26,7 @@ import (
 // RepositoryManager coordinates fetching and caching Debian repository indices.
 type RepositoryManager struct {
 	mu              sync.RWMutex
+	syncMu          sync.Mutex // serializes SyncIndexes without blocking m.mu readers
 	cfg             *config.Config
 	storage         storage.StorageBackend
 	lastSync        time.Time
@@ -98,6 +99,13 @@ func (m *RepositoryManager) SyncIndexes(ctx context.Context, codename, component
 		return err
 	}
 	if err := validateRepoSegment(component); err != nil {
+		return err
+	}
+
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
@@ -243,7 +251,8 @@ func (m *RepositoryManager) SyncIndexes(ctx context.Context, codename, component
 		// 2. Discover and ingest Packages indexes, deduplicating variants per directory.
 		loadedDirs := make(map[string]bool)
 
-		listed, err := m.storage.List(ctx, path.Join("dists", curCodename))
+		codenamePrefix := path.Join("dists", curCodename) + "/"
+		listed, err := m.storage.List(ctx, codenamePrefix)
 		if err != nil && !errors.Is(err, storage.ErrNotFound) {
 			return fmt.Errorf("sync: failed listing dists/%s: %w", curCodename, err)
 		}
@@ -251,14 +260,18 @@ func (m *RepositoryManager) SyncIndexes(ctx context.Context, codename, component
 			// Pick only the highest-priority Packages variant per directory.
 			bestByDir := make(map[string]string)
 			for _, item := range listed {
-				base := path.Base(item)
+				cleanItem := strings.TrimPrefix(item, "/")
+				if !strings.HasPrefix(cleanItem, codenamePrefix) {
+					continue
+				}
+				base := path.Base(cleanItem)
 				rank := packagesVariantRank(base)
 				if rank == 99 {
 					continue
 				}
-				dir := path.Dir(item)
+				dir := path.Dir(cleanItem)
 				if existing, ok := bestByDir[dir]; !ok || rank < packagesVariantRank(path.Base(existing)) {
-					bestByDir[dir] = item
+					bestByDir[dir] = cleanItem
 				}
 			}
 			dirs := make([]string, 0, len(bestByDir))
@@ -349,20 +362,52 @@ func (m *RepositoryManager) SyncIndexes(ctx context.Context, codename, component
 		}
 		maps.Copy(m.indexes, next.indexes)
 		maps.Copy(m.releaseMeta, next.releaseMeta)
-		for _, c := range next.knownCodenames {
-			if !slices.Contains(m.knownCodenames, c) {
-				m.knownCodenames = append(m.knownCodenames, c)
+
+		// Rebuild known* slices from authoritative committed state so deleted codenames,
+		// components, or architectures are evicted cleanly on partial syncs.
+		codenameSet := make(map[string]bool)
+		compSet := make(map[string]bool)
+		archSet := make(map[string]bool)
+		for c, rel := range m.releaseMeta {
+			if c != "" {
+				codenameSet[c] = true
+			}
+			for _, comp := range rel.Components {
+				if comp != "" {
+					compSet[comp] = true
+				}
+			}
+			for _, arch := range rel.Architectures {
+				if arch != "" {
+					archSet[arch] = true
+				}
 			}
 		}
-		for _, c := range next.knownComponents {
-			if !slices.Contains(m.knownComponents, c) {
-				m.knownComponents = append(m.knownComponents, c)
+		for k := range m.indexes {
+			parts := strings.Split(k, "/")
+			if len(parts) == 3 {
+				if parts[0] != "" {
+					codenameSet[parts[0]] = true
+				}
+				if parts[1] != "" {
+					compSet[parts[1]] = true
+				}
+				if parts[2] != "" {
+					archSet[parts[2]] = true
+				}
 			}
 		}
-		for _, a := range next.knownArchs {
-			if !slices.Contains(m.knownArchs, a) {
-				m.knownArchs = append(m.knownArchs, a)
-			}
+		m.knownCodenames = make([]string, 0, len(codenameSet))
+		for c := range codenameSet {
+			m.knownCodenames = append(m.knownCodenames, c)
+		}
+		m.knownComponents = make([]string, 0, len(compSet))
+		for c := range compSet {
+			m.knownComponents = append(m.knownComponents, c)
+		}
+		m.knownArchs = make([]string, 0, len(archSet))
+		for a := range archSet {
+			m.knownArchs = append(m.knownArchs, a)
 		}
 	}
 	slices.Sort(m.knownCodenames)
