@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path"
 	"slices"
 	"strings"
 
@@ -64,16 +63,11 @@ func (p *Publisher) PublishDebFiles(ctx context.Context, debFilePaths []string) 
 	)
 
 	// 1. Inspect all candidate packages locally before acquiring lock
-	var candidates []*debian.DebPackage
+	candidates := make([]*debian.DebPackage, 0, len(debFilePaths))
 	for _, fp := range debFilePaths {
-		f, err := os.Open(fp)
+		pkg, err := inspectDebFile(fp)
 		if err != nil {
-			return fmt.Errorf("failed opening candidate deb %s: %w", fp, err)
-		}
-		pkg, err := debian.ParseDebReader(f)
-		_ = f.Close()
-		if err != nil {
-			return fmt.Errorf("failed parsing deb %s: %w", fp, err)
+			return fmt.Errorf("candidate inspection failed: %w", err)
 		}
 		candidates = append(candidates, pkg)
 		slog.Info("Inspected candidate Debian package", "package", pkg.Control.Package, "version", pkg.Control.Version, "arch", pkg.Control.Architecture)
@@ -114,9 +108,9 @@ func (p *Publisher) PublishDebFiles(ctx context.Context, debFilePaths []string) 
 	}
 
 	// 3. Phase 1: Payload Upload (Pool binary files)
-	var uploadedPoolPaths []string
+	stanzas := make([]*debian.PackageStanza, 0, len(candidates))
 	for i, pkg := range candidates {
-		poolPath := p.computePoolPath(pkg)
+		poolPath := computePoolPath(p.cfg.Component, pkg)
 		debPath := debFilePaths[i]
 
 		f, err := os.Open(debPath)
@@ -135,102 +129,14 @@ func (p *Publisher) PublishDebFiles(ctx context.Context, debFilePaths []string) 
 		if err != nil {
 			return fmt.Errorf("phase 1 payload upload failed for %s: %w", poolPath, err)
 		}
-		uploadedPoolPaths = append(uploadedPoolPaths, poolPath)
+		stanzas = append(stanzas, packageToStanza(pkg, poolPath))
 	}
 
-	// 4. Group candidates by Architecture
-	archGroups := make(map[string][]*debian.PackageStanza)
-	for i, pkg := range candidates {
-		arch := pkg.Control.Architecture
-		stanza := &debian.PackageStanza{
-			PackageControl: pkg.Control,
-			Filename:       uploadedPoolPaths[i],
-			Size:           pkg.Size,
-			SHA256:         pkg.SHA256,
-			SHA512:         pkg.SHA512,
-			SHA1:           pkg.SHA1,
-			MD5sum:         pkg.MD5,
-		}
-		archGroups[arch] = append(archGroups[arch], stanza)
-	}
-
-	// 5. Phase 2: Index Updates & Compression
-	var allIndexChecksums []debian.IndexChecksum
-	modifiedArchs := make(map[string]bool)
-
-	for arch, stanzas := range archGroups {
-		modifiedArchs[arch] = true
-		indexPath := path.Join("dists", p.cfg.Codename, p.cfg.Component, "binary-"+arch, "Packages")
-
-		// Fetch existing index if available
-		index, err := readPackagesIndex(ctx, p.storage, indexPath)
-		if err != nil {
-			if !errors.Is(err, storage.ErrNotFound) {
-				return fmt.Errorf("phase 2: error reading existing index %s: %w", indexPath, err)
-			}
-			slog.DebugContext(ctx, "No existing Packages index found; initializing new index", "path", indexPath, "arch", arch)
-			index = debian.NewIndex()
-		} else {
-			slog.DebugContext(ctx, "Loaded existing Packages index", "path", indexPath, "arch", arch, "existingPackages", len(index.Packages))
-		}
-
-		// Merge candidates
-		for _, s := range stanzas {
-			slog.DebugContext(ctx, "Merging package stanza into index",
-				"package", s.Package,
-				"version", s.Version,
-				"arch", s.Architecture,
-				"preserveVersions", p.cfg.PreserveVersions,
-			)
-			index.AddOrUpdate(s, p.cfg.PreserveVersions)
-		}
-
-		checksums, err := uploadCompressedIndex(ctx, p.storage, p.cfg.Codename, p.cfg.Component, arch, index)
-		if err != nil {
-			return fmt.Errorf("phase 2: %w", err)
-		}
-		allIndexChecksums = append(allIndexChecksums, checksums...)
-	}
-
-	// 6. Phase 3: Atomic Release Manifest Activation
-	var allArchs []string
-	for a := range modifiedArchs {
-		allArchs = append(allArchs, a)
-	}
-	for _, a := range p.cfg.Architectures {
-		if !slices.Contains(allArchs, a) {
-			allArchs = append(allArchs, a)
-		}
-	}
-
-	manifest := &debian.ReleaseManifest{
-		Origin:        p.cfg.Origin,
-		Label:         p.cfg.Label,
-		Suite:         p.cfg.Suite,
-		Codename:      p.cfg.Codename,
-		Architectures: allArchs,
-		Components:    []string{p.cfg.Component},
-		Description:   p.cfg.Description,
-		Indices:       allIndexChecksums,
-	}
-
-	if err := publishReleaseManifest(ctx, p.storage, p.signer, p.cfg.Sign, p.cfg.Codename, manifest); err != nil {
+	// 4. Phase 2 & 3: Index Updates, Compression, and Atomic Release Manifest Activation
+	if err := updateIndicesAndRelease(ctx, p.cfg, p.storage, p.signer, stanzas); err != nil {
 		return err
 	}
 
 	slog.Info("Repository publishing completed successfully!", "codename", p.cfg.Codename, "packages", len(candidates))
 	return nil
-}
-
-// computePoolPath generates canonical Debian pool storage path: pool/<component>/<prefix>/<source>/<filename>
-func (p *Publisher) computePoolPath(pkg *debian.DebPackage) string {
-	pkgName := pkg.Control.Package
-	firstLetter := string(pkgName[0])
-	prefix := firstLetter
-	if strings.HasPrefix(pkgName, "lib") && len(pkgName) > 3 {
-		prefix = pkgName[:4]
-	}
-
-	filename := fmt.Sprintf("%s_%s_%s.deb", pkg.Control.Package, pkg.Control.Version, pkg.Control.Architecture)
-	return path.Join("pool", p.cfg.Component, prefix, pkgName, filename)
 }

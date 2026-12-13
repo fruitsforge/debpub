@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,8 +17,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"debpub/internal/config"
+	"debpub/internal/debian"
 	"debpub/internal/repo"
 	"debpub/internal/storage"
+	"debpub/internal/testutil"
 )
 
 func getS3Client(ctx context.Context, endpoint, region, accessKey, secretKey string) (*s3.Client, error) {
@@ -293,4 +297,153 @@ func TestS3_PublishWithDefaults(t *testing.T) {
 	if lExists {
 		t.Fatalf("expected .lock to be cleaned up after publish on S3")
 	}
+}
+
+func TestS3Backend_MinIO_UploaderEndToEnd(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	endpoint := getEnvOrDefault("S3_ENDPOINT", "http://minio:9000")
+	bucket := getEnvOrDefault("S3_BUCKET", "debian-test")
+	region := getEnvOrDefault("AWS_REGION", "us-east-1")
+	accessKey := getEnvOrDefault("AWS_ACCESS_KEY_ID", "minioadmin")
+	secretKey := getEnvOrDefault("AWS_SECRET_ACCESS_KEY", "minioadminpassword")
+
+	client, err := getS3Client(ctx, endpoint, region, accessKey, secretKey)
+	if err != nil {
+		t.Fatalf("getS3Client failed: %v", err)
+	}
+	if err := ensureBucket(ctx, client, bucket); err != nil {
+		t.Fatalf("ensureBucket failed: %v", err)
+	}
+
+	prefix := fmt.Sprintf("test-s3-upload-%d", time.Now().UnixNano())
+	backend := storage.NewS3Backend(storage.S3Options{
+		Client: client,
+		Bucket: bucket,
+		Prefix: prefix,
+	})
+
+	cfg := config.DefaultConfig()
+	cfg.Codename = "bookworm"
+	cfg.Component = "main"
+	cfg.LockEnabled = true
+
+	uploader := repo.NewUploader(cfg, backend, nil)
+
+	dir1 := t.TempDir()
+	dir2 := t.TempDir()
+
+	origData := testutil.CreateTestDeb(t, testutil.DebOptions{
+		Package:      "s3-upload-pkg",
+		Version:      "1.0.0",
+		Architecture: "amd64",
+		DataFiles:    map[string][]byte{"./usr/bin/app": []byte("v1-orig")},
+	})
+	origPath := filepath.Join(dir1, "s3-upload-pkg_1.0.0_amd64.deb")
+	if err := os.WriteFile(origPath, origData, 0644); err != nil {
+		t.Fatalf("WriteFile orig failed: %v", err)
+	}
+
+	repairedData := testutil.CreateTestDeb(t, testutil.DebOptions{
+		Package:      "s3-upload-pkg",
+		Version:      "1.0.0",
+		Architecture: "amd64",
+		DataFiles:    map[string][]byte{"./usr/bin/app": []byte("v1-repaired-new-payload")},
+	})
+	repairedPath := filepath.Join(dir2, "s3-upload-pkg_1.0.0_amd64.deb")
+	if err := os.WriteFile(repairedPath, repairedData, 0644); err != nil {
+		t.Fatalf("WriteFile repaired failed: %v", err)
+	}
+
+	t.Run("Initial upload with reindex", func(t *testing.T) {
+		rep, err := uploader.Upload(ctx, repo.UploadOptions{
+			Paths:       []string{origPath},
+			Concurrency: 2,
+		})
+		if err != nil {
+			t.Fatalf("initial S3 Upload failed: %v", err)
+		}
+		if rep.Uploaded != 1 || !rep.Reindexed {
+			t.Fatalf("unexpected report: %+v", rep)
+		}
+		if exists, _ := backend.Exists(ctx, "pool/main/s/s3-upload-pkg/s3-upload-pkg_1.0.0_amd64.deb"); !exists {
+			t.Fatalf("expected pool binary on S3")
+		}
+		if exists, _ := backend.Exists(ctx, "dists/bookworm/.lock"); exists {
+			t.Fatalf("expected lock to be released on S3")
+		}
+	})
+
+	t.Run("Overwrite protection skips existing object when --overwrite=false", func(t *testing.T) {
+		rep, err := uploader.Upload(ctx, repo.UploadOptions{
+			Paths:       []string{repairedPath},
+			Overwrite:   false,
+			Concurrency: 2,
+		})
+		if err != nil {
+			t.Fatalf("skip S3 Upload failed: %v", err)
+		}
+		if rep.Skipped != 1 || rep.Overwritten != 0 || rep.Reindexed {
+			t.Fatalf("expected Skipped=1, got %+v", rep)
+		}
+	})
+
+	t.Run("Overwrite replaces object and updates Packages checksum on S3", func(t *testing.T) {
+		rep, err := uploader.Upload(ctx, repo.UploadOptions{
+			Paths:       []string{repairedPath},
+			Overwrite:   true,
+			Concurrency: 2,
+		})
+		if err != nil {
+			t.Fatalf("overwrite S3 Upload failed: %v", err)
+		}
+		if rep.Overwritten != 1 || !rep.Reindexed {
+			t.Fatalf("expected Overwritten=1 and Reindexed=true, got %+v", rep)
+		}
+
+		rc, err := backend.Get(ctx, "dists/bookworm/main/binary-amd64/Packages")
+		if err != nil {
+			t.Fatalf("Get Packages failed: %v", err)
+		}
+		idx, err := debian.ParseIndex([]byte(readAllToString(t, rc)))
+		if err != nil {
+			t.Fatalf("ParseIndex failed: %v", err)
+		}
+		stanza := idx.Find("s3-upload-pkg", "1.0.0")
+		if stanza == nil || stanza.Size != int64(len(repairedData)) {
+			t.Fatalf("expected updated stanza size %d, got %+v", len(repairedData), stanza)
+		}
+	})
+
+	t.Run("Raw upload with --no-reindex mirrors directory tree on S3", func(t *testing.T) {
+		rawDir := t.TempDir()
+		nested := filepath.Join(rawDir, "raw-mirror", "sub")
+		if err := os.MkdirAll(nested, 0755); err != nil {
+			t.Fatalf("mkdir failed: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(nested, "marker.txt"), []byte("s3-raw-ok"), 0644); err != nil {
+			t.Fatalf("WriteFile failed: %v", err)
+		}
+
+		rep, err := uploader.Upload(ctx, repo.UploadOptions{
+			Paths:       []string{rawDir},
+			Raw:         true,
+			NoReindex:   true,
+			Concurrency: 2,
+		})
+		if err != nil {
+			t.Fatalf("raw S3 Upload failed: %v", err)
+		}
+		if rep.Uploaded != 1 || rep.Reindexed {
+			t.Fatalf("unexpected raw report: %+v", rep)
+		}
+		rc, err := backend.Get(ctx, "raw-mirror/sub/marker.txt")
+		if err != nil {
+			t.Fatalf("Get mirrored raw file failed: %v", err)
+		}
+		if got := readAllToString(t, rc); got != "s3-raw-ok" {
+			t.Fatalf("expected %q, got %q", "s3-raw-ok", got)
+		}
+	})
 }
