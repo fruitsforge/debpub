@@ -14,7 +14,6 @@ import (
 
 	"debpub/internal/config"
 	"debpub/internal/debian"
-	"debpub/internal/lock"
 	"debpub/internal/logging"
 	"debpub/internal/storage"
 )
@@ -122,55 +121,72 @@ func (u *Uploader) Upload(ctx context.Context, opts UploadOptions) (*UploadRepor
 		return report, nil
 	}
 
-	// Acquire distributed lock when reindexing is enabled and this is not a dry run.
-	if !opts.NoReindex && !opts.DryRun && u.cfg.LockEnabled {
-		locker := lock.NewLocker(lock.LockerOptions{
-			Backend:  u.storage,
-			Codename: u.cfg.Codename,
-			Timeout:  u.cfg.LockTimeout,
-			TTL:      u.cfg.LockTTL,
-			Reason:   "debpub upload",
-			Metadata: u.cfg.ExtraMetadata,
-		})
-		if err := locker.Acquire(ctx); err != nil {
-			return nil, fmt.Errorf("upload: failed acquiring repository lock: %w", err)
+	// Acquire distributed locks when not in --dry-run.
+	// Always lock pool/.lock to serialize with Cleaner; also lock dists/<codename>/.lock when reindexing.
+	if !opts.DryRun {
+		var lockCtx context.Context
+		var releaseLocks func()
+		if !opts.NoReindex {
+			lockCtx, releaseLocks, err = acquireRepoLocks(ctx, u.cfg, u.storage, "debpub upload", true, u.cfg.Codename)
+		} else {
+			lockCtx, releaseLocks, err = acquireRepoLocks(ctx, u.cfg, u.storage, "debpub upload --no-reindex", true)
 		}
-		defer func() {
-			_ = locker.Release(context.Background())
-		}()
+		if err != nil {
+			return nil, fmt.Errorf("upload: %w", err)
+		}
+		defer releaseLocks()
+		ctx = lockCtx
 	}
 
-	uploadedStanzas, errs := u.runUploadWorkers(ctx, targets, opts, report)
+	uploadedStanzas, skippedStanzas, errs := u.runUploadWorkers(ctx, targets, opts, report)
 
 	slices.SortFunc(report.Files, func(a, b UploadFileResult) int {
 		return strings.Compare(a.RemotePath, b.RemotePath)
 	})
 
-	if len(errs) > 0 {
+	// Reindex successfully uploaded/overwritten stanzas (even on partial worker failures so overwritten
+	// pool binaries stay in sync with Packages), plus any skipped .deb stanzas missing from the target index.
+	var reindexErr error
+	if !opts.DryRun && !opts.NoReindex && ctx.Err() == nil {
+		indexStanzas := slices.Clone(uploadedStanzas)
+		if len(skippedStanzas) > 0 {
+			missing, errCheck := u.filterUnindexedStanzas(ctx, component, skippedStanzas)
+			if errCheck != nil {
+				reindexErr = fmt.Errorf("upload: failed checking skipped packages in target index: %w", errCheck)
+			} else {
+				indexStanzas = append(indexStanzas, missing...)
+			}
+		}
+		if reindexErr == nil && len(indexStanzas) > 0 {
+			slog.InfoContext(ctx, "Rebuilding repository indices after upload",
+				"codename", u.cfg.Codename,
+				"component", component,
+				"packages", len(indexStanzas),
+			)
+			if err := updateIndicesAndRelease(ctx, u.cfg, u.storage, u.signer, indexStanzas); err != nil {
+				reindexErr = fmt.Errorf("upload: reindex failed: %w", err)
+			} else {
+				report.Reindexed = true
+			}
+		} else if reindexErr == nil {
+			slog.InfoContext(ctx, "No new or unindexed Debian packages uploaded; skipping index regeneration")
+		}
+	}
+
+	if len(errs) > 0 || reindexErr != nil {
+		allErrs := slices.Clone(errs)
+		if reindexErr != nil {
+			allErrs = append(allErrs, reindexErr)
+		}
 		slog.WarnContext(ctx, "Repository upload completed with errors",
 			"total", report.Total,
 			"uploaded", report.Uploaded,
 			"overwritten", report.Overwritten,
 			"skipped", report.Skipped,
 			"failed", report.Failed,
+			"reindexed", report.Reindexed,
 		)
-		return report, fmt.Errorf("upload completed with %d failure(s): %w", len(errs), errors.Join(errs...))
-	}
-
-	if !opts.DryRun && !opts.NoReindex {
-		if len(uploadedStanzas) > 0 {
-			slog.InfoContext(ctx, "Rebuilding repository indices after upload",
-				"codename", u.cfg.Codename,
-				"component", component,
-				"packages", len(uploadedStanzas),
-			)
-			if err := updateIndicesAndRelease(ctx, u.cfg, u.storage, u.signer, uploadedStanzas); err != nil {
-				return report, fmt.Errorf("upload: reindex failed: %w", err)
-			}
-			report.Reindexed = true
-		} else {
-			slog.InfoContext(ctx, "No new or overwritten Debian packages uploaded; skipping index regeneration")
-		}
+		return report, fmt.Errorf("upload completed with %d failure(s): %w", len(allErrs), errors.Join(allErrs...))
 	}
 
 	slog.InfoContext(ctx, "Repository upload finished",
@@ -373,7 +389,31 @@ type fileUploadOutcome struct {
 	bytes  int64
 }
 
-func (u *Uploader) runUploadWorkers(ctx context.Context, targets []uploadTarget, opts UploadOptions, report *UploadReport) ([]*debian.PackageStanza, []error) {
+func (u *Uploader) filterUnindexedStanzas(ctx context.Context, component string, skipped []*debian.PackageStanza) ([]*debian.PackageStanza, error) {
+	byArch := make(map[string][]*debian.PackageStanza)
+	for _, s := range skipped {
+		byArch[s.Architecture] = append(byArch[s.Architecture], s)
+	}
+	var missing []*debian.PackageStanza
+	for arch, list := range byArch {
+		idx, err := readBestPackagesIndex(ctx, u.storage, u.cfg.Codename, component, arch)
+		if err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				missing = append(missing, list...)
+				continue
+			}
+			return nil, err
+		}
+		for _, s := range list {
+			if idx.Find(s.Package, s.Version) == nil {
+				missing = append(missing, s)
+			}
+		}
+	}
+	return missing, nil
+}
+
+func (u *Uploader) runUploadWorkers(ctx context.Context, targets []uploadTarget, opts UploadOptions, report *UploadReport) ([]*debian.PackageStanza, []*debian.PackageStanza, []error) {
 	workerCount := min(opts.Concurrency, len(targets))
 	jobs := make(chan uploadTarget, len(targets))
 	for _, t := range targets {
@@ -382,10 +422,11 @@ func (u *Uploader) runUploadWorkers(ctx context.Context, targets []uploadTarget,
 	close(jobs)
 
 	var (
-		wg      sync.WaitGroup
-		mu      sync.Mutex
-		stanzas []*debian.PackageStanza
-		errs    []error
+		wg             sync.WaitGroup
+		mu             sync.Mutex
+		stanzas        []*debian.PackageStanza
+		skippedStanzas []*debian.PackageStanza
+		errs           []error
 	)
 
 	for workerID := range workerCount {
@@ -434,7 +475,11 @@ func (u *Uploader) runUploadWorkers(ctx context.Context, targets []uploadTarget,
 					}
 					report.BytesUploaded += outcome.bytes
 					if outcome.stanza != nil {
-						stanzas = append(stanzas, outcome.stanza)
+						if outcome.result.Action == "skip" {
+							skippedStanzas = append(skippedStanzas, outcome.stanza)
+						} else {
+							stanzas = append(stanzas, outcome.stanza)
+						}
 					}
 				}
 				mu.Unlock()
@@ -443,7 +488,7 @@ func (u *Uploader) runUploadWorkers(ctx context.Context, targets []uploadTarget,
 	}
 
 	wg.Wait()
-	return stanzas, errs
+	return stanzas, skippedStanzas, errs
 }
 
 func (u *Uploader) uploadOne(ctx context.Context, workerID int, target uploadTarget, opts UploadOptions) (fileUploadOutcome, error) {
@@ -469,6 +514,10 @@ func (u *Uploader) uploadOne(ctx context.Context, workerID int, target uploadTar
 			"remote", target.remotePath,
 			"dryRun", opts.DryRun,
 		)
+		var skippedStanza *debian.PackageStanza
+		if !opts.DryRun && !opts.Raw && !opts.NoReindex && target.pkg != nil {
+			skippedStanza = packageToStanza(target.pkg, target.remotePath)
+		}
 		return fileUploadOutcome{
 			result: UploadFileResult{
 				LocalPath:  target.localPath,
@@ -476,6 +525,7 @@ func (u *Uploader) uploadOne(ctx context.Context, workerID int, target uploadTar
 				Action:     action,
 				Size:       target.size,
 			},
+			stanza: skippedStanza,
 		}, nil
 	}
 
@@ -490,6 +540,10 @@ func (u *Uploader) uploadOne(ctx context.Context, workerID int, target uploadTar
 			"remote", target.remotePath,
 			"size", target.size,
 		)
+		var skippedStanza *debian.PackageStanza
+		if !opts.DryRun && !opts.Raw && !opts.NoReindex && target.pkg != nil {
+			skippedStanza = packageToStanza(target.pkg, target.remotePath)
+		}
 		return fileUploadOutcome{
 			result: UploadFileResult{
 				LocalPath:  target.localPath,
@@ -497,6 +551,7 @@ func (u *Uploader) uploadOne(ctx context.Context, workerID int, target uploadTar
 				Action:     action,
 				Size:       target.size,
 			},
+			stanza: skippedStanza,
 		}, nil
 	}
 

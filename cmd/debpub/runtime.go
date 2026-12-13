@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 
@@ -38,8 +39,8 @@ func normalizeAndLogConfig(cmd *cobra.Command, cfg *config.Config) {
 		slog.Info("Repository suite not specified; defaulting to codename", "suite", cfg.Suite)
 	}
 
-	// Smart GPG Signing
-	if cfg.GPGKey != "" && !cfg.Sign && !cmd.Flags().Changed("sign") {
+	// Smart GPG Signing (only auto-enable if neither CLI nor debpub.json explicitly configured sign)
+	if cfg.GPGKey != "" && !cfg.Sign && !cmd.Flags().Changed("sign") && !cfg.SignExplicit {
 		cfg.Sign = true
 		slog.Info("GPG signing key provided; auto-enabling Release manifest signing", "key", cfg.GPGKey)
 	}
@@ -189,17 +190,27 @@ func buildStorageBackend(ctx context.Context) (storage.StorageBackend, error) {
 			"hasKey", cfg.SFTPKeyPath != "",
 			"hasPassword", cfg.SFTPPassword != "",
 		)
-		return storage.NewSFTPBackend(storage.SFTPOptions{
-			Host:     cfg.SFTPHost,
-			Port:     cfg.SFTPPort,
-			User:     cfg.SFTPUser,
-			Password: cfg.SFTPPassword,
-			KeyPath:  cfg.SFTPKeyPath,
-			BasePath: cfg.Prefix,
+		return storage.NewSFTPBackend(ctx, storage.SFTPOptions{
+			Host:                  cfg.SFTPHost,
+			Port:                  cfg.SFTPPort,
+			User:                  cfg.SFTPUser,
+			Password:              cfg.SFTPPassword,
+			KeyPath:               cfg.SFTPKeyPath,
+			BasePath:              cfg.Prefix,
+			KnownHostsPath:        cfg.SFTPKnownHosts,
+			InsecureIgnoreHostKey: cfg.SFTPInsecureIgnoreHostKey,
 		})
 
 	default:
 		return nil, fmt.Errorf("unsupported storage backend: %q (supported: file, s3, sftp)", cfg.Storage)
+	}
+}
+
+func closeStorageBackend(ctx context.Context, backend storage.StorageBackend) {
+	if closer, ok := backend.(io.Closer); ok {
+		if err := closer.Close(); err != nil {
+			slog.WarnContext(ctx, "Failed closing storage backend", "err", err)
+		}
 	}
 }
 

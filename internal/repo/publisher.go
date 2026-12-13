@@ -17,7 +17,6 @@ import (
 
 	"debpub/internal/config"
 	"debpub/internal/debian"
-	"debpub/internal/lock"
 	"debpub/internal/storage"
 )
 
@@ -26,28 +25,14 @@ type Publisher struct {
 	cfg     *config.Config
 	storage storage.StorageBackend
 	signer  debian.Signer
-	locker  *lock.Locker
 }
 
 // NewPublisher initializes a new Publisher engine.
 func NewPublisher(cfg *config.Config, backend storage.StorageBackend, signer debian.Signer) *Publisher {
-	var locker *lock.Locker
-	if cfg.LockEnabled {
-		locker = lock.NewLocker(lock.LockerOptions{
-			Backend:  backend,
-			Codename: cfg.Codename,
-			Timeout:  cfg.LockTimeout,
-			TTL:      cfg.LockTTL,
-			Reason:   "debpub publishing",
-			Metadata: cfg.ExtraMetadata,
-		})
-	}
-
 	return &Publisher{
 		cfg:     cfg,
 		storage: backend,
 		signer:  signer,
-		locker:  locker,
 	}
 }
 
@@ -97,15 +82,13 @@ func (p *Publisher) PublishDebFiles(ctx context.Context, debFilePaths []string) 
 		debFilePaths[i] = items[i].path
 	}
 
-	// 2. Acquire distributed lock
-	if p.locker != nil {
-		if err := p.locker.Acquire(ctx); err != nil {
-			return fmt.Errorf("failed acquiring repository lock: %w", err)
-		}
-		defer func() {
-			_ = p.locker.Release(context.Background())
-		}()
+	// 2. Acquire distributed locks (pool/.lock then dists/<codename>/.lock)
+	lockCtx, releaseLocks, err := acquireRepoLocks(ctx, p.cfg, p.storage, "debpub publishing", true, p.cfg.Codename)
+	if err != nil {
+		return fmt.Errorf("failed acquiring repository lock: %w", err)
 	}
+	defer releaseLocks()
+	ctx = lockCtx
 
 	// 3. Phase 1: Payload Upload (Pool binary files)
 	stanzas := make([]*debian.PackageStanza, 0, len(candidates))

@@ -12,12 +12,34 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/blakesmith/ar"
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz"
 )
+
+var (
+	validPkgName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.\-]+$`)
+	validArch    = regexp.MustCompile(`^[a-z0-9][a-z0-9\-]*$`)
+	validVersion = regexp.MustCompile(`^([0-9]+:)?[0-9][A-Za-z0-9.+:~-]*$`)
+)
+
+// ValidateControlIdentity checks that Package, Version, and Architecture conform to
+// Debian Policy character rules and cannot contain path traversal characters.
+func ValidateControlIdentity(c PackageControl) error {
+	if !validPkgName.MatchString(c.Package) {
+		return fmt.Errorf("invalid Debian Package field %q", c.Package)
+	}
+	if !validVersion.MatchString(c.Version) {
+		return fmt.Errorf("invalid Debian Version field %q", c.Version)
+	}
+	if !validArch.MatchString(c.Architecture) {
+		return fmt.Errorf("invalid Debian Architecture field %q", c.Architecture)
+	}
+	return nil
+}
 
 // DebPackage represents an inspected Debian package binary file.
 type DebPackage struct {
@@ -82,11 +104,17 @@ func ParseDebReader(r io.Reader) (*DebPackage, error) {
 	}
 
 	paras, err := ParseParagraphs(bytes.NewReader(controlData))
-	if err != nil || len(paras) == 0 {
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse control paragraph: %w", err)
+	}
+	if len(paras) == 0 {
+		return nil, errors.New("empty control file inside .deb archive")
 	}
 
 	stanza := ParagraphToStanza(paras[0])
+	if err := ValidateControlIdentity(stanza.PackageControl); err != nil {
+		return nil, fmt.Errorf("invalid control metadata: %w", err)
+	}
 
 	return &DebPackage{
 		Control: stanza.PackageControl,

@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 
 	"github.com/spf13/cobra"
@@ -49,9 +48,7 @@ Examples:
 		if err != nil {
 			return fmt.Errorf("storage backend error: %w", err)
 		}
-		if closer, ok := backend.(io.Closer); ok {
-			defer func() { _ = closer.Close() }()
-		}
+		defer closeStorageBackend(ctx, backend)
 
 		logging.Trace(ctx, "Prepared clean command options",
 			"dryRun", cleanDryRun,
@@ -86,6 +83,7 @@ Examples:
 			return nil
 		}
 
+		cleanOpts := repo.CleanOptions{DryRun: false}
 		if !cleanYes {
 			plan, err := cleaner.PlanClean(ctx)
 			if err != nil {
@@ -114,9 +112,15 @@ Examples:
 				_, _ = fmt.Fprintln(errOut, "Cleanup cancelled.")
 				return nil
 			}
+
+			allowed := make([]string, 0, len(plan.Orphans))
+			for _, o := range plan.Orphans {
+				allowed = append(allowed, o.Path)
+			}
+			cleanOpts.AllowedPaths = allowed
 		}
 
-		res, err := cleaner.Clean(ctx, repo.CleanOptions{DryRun: false})
+		res, err := cleaner.Clean(ctx, cleanOpts)
 		if err != nil {
 			return err
 		}

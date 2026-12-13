@@ -2,6 +2,7 @@ package debian
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -148,10 +149,16 @@ func (s *PackageStanza) ToParagraph() *Paragraph {
 	if s.Homepage != "" {
 		p.Set("Homepage", s.Homepage)
 	}
-	for k, v := range s.CustomFields {
-		p.Set(k, v)
+	if len(s.CustomFields) > 0 {
+		customKeys := make([]string, 0, len(s.CustomFields))
+		for k := range s.CustomFields {
+			customKeys = append(customKeys, k)
+		}
+		slices.Sort(customKeys)
+		for _, k := range customKeys {
+			p.Set(k, s.CustomFields[k])
+		}
 	}
-	p.Set("Description", s.Description)
 	p.Set("Filename", s.Filename)
 	p.Set("Size", strconv.FormatInt(s.Size, 10))
 	p.Set("SHA256", s.SHA256)
@@ -164,6 +171,7 @@ func (s *PackageStanza) ToParagraph() *Paragraph {
 	if s.MD5sum != "" {
 		p.Set("MD5sum", s.MD5sum)
 	}
+	p.Set("Description", s.Description)
 	return p
 }
 
@@ -179,17 +187,18 @@ func (p *Paragraph) String() string {
 		lines := strings.Split(val, "\n")
 		if len(lines) == 1 {
 			writef("%s: %s\n", key, val)
-		} else {
+			continue
+		}
+		if lines[0] == "" {
 			writef("%s:\n", key)
-			for _, line := range lines {
-				switch {
-				case line == "":
-					sb.WriteString(" .\n")
-				case strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t"):
-					sb.WriteString(line + "\n")
-				default:
-					sb.WriteString(" " + line + "\n")
-				}
+		} else {
+			writef("%s: %s\n", key, lines[0])
+		}
+		for _, line := range lines[1:] {
+			if strings.TrimSpace(line) == "" {
+				sb.WriteString(" .\n")
+			} else {
+				sb.WriteString(" " + line + "\n")
 			}
 		}
 	}

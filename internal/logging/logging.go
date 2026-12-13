@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
+	"time"
 )
 
 // LevelTrace is a fine-grained diagnostic log level enabled at -vv and above.
@@ -37,8 +39,8 @@ func NewLogger(w io.Writer, verbosity int) *slog.Logger {
 	opts := &slog.HandlerOptions{
 		Level:     LevelFromVerbosity(verbosity),
 		AddSource: verbosity >= 2,
-		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-			if a.Key == slog.LevelKey {
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if len(groups) == 0 && a.Key == slog.LevelKey {
 				if lvl, ok := a.Value.Any().(slog.Level); ok && lvl == LevelTrace {
 					a.Value = slog.StringValue("TRACE")
 				}
@@ -50,10 +52,19 @@ func NewLogger(w io.Writer, verbosity int) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, opts))
 }
 
-// Trace emits a LevelTrace structured log entry using the default slog logger.
+// Trace emits a LevelTrace structured log entry using the default slog logger,
+// attributing source location to the caller rather than this helper.
 func Trace(ctx context.Context, msg string, args ...any) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	slog.Default().Log(ctx, LevelTrace, msg, args...)
+	logger := slog.Default()
+	if !logger.Enabled(ctx, LevelTrace) {
+		return
+	}
+	var pcs [1]uintptr
+	runtime.Callers(2, pcs[:])
+	r := slog.NewRecord(time.Now(), LevelTrace, msg, pcs[0])
+	r.Add(args...)
+	_ = logger.Handler().Handle(ctx, r)
 }

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>debpub - Debian Repository Browser</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/vue.global.prod.js"></script>
   <style>
     [v-cloak] { display: none; }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -278,9 +278,9 @@
             <div class="flex flex-wrap gap-2">
               <button 
                 v-for="v in packageDetails.versions" 
-                :key="v.version"
-                @click="selectedVersion = v.version"
-                :class="selectedVersion === v.version ? 'bg-indigo-600 text-white shadow-xs font-bold' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'"
+                :key="v.version + '::' + v.architecture"
+                @click="selectedVersionKey = v.version + '::' + v.architecture"
+                :class="selectedVersionKey === (v.version + '::' + v.architecture) ? 'bg-indigo-600 text-white shadow-xs font-bold' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'"
                 class="px-3 py-1.5 rounded-lg text-xs font-mono transition flex items-center gap-1.5">
                 <span>v{{ v.version }}</span>
                 <span class="text-2xs opacity-75">({{ v.architecture }})</span>
@@ -366,7 +366,7 @@
         const searchQuery = ref('');
         const selectedPackage = ref(null);
         const packageDetails = ref(null);
-        const selectedVersion = ref('');
+        const selectedVersionKey = ref('');
         const currentPage = ref(1);
         const pageSize = ref(50);
 
@@ -450,15 +450,17 @@
         const selectPackage = async (pkg) => {
           selectedPackage.value = pkg;
           packageDetails.value = null;
-          selectedVersion.value = pkg.latest_version;
+          selectedVersionKey.value = '';
           try {
             const params = new URLSearchParams();
             if (activeCodename.value) params.set('codename', activeCodename.value);
+            if (activeComponent.value) params.set('component', activeComponent.value);
             const res = await fetch('/api/packages/' + encodeURIComponent(pkg.name) + '?' + params.toString());
             if (res.ok) {
               packageDetails.value = await res.json();
               if (packageDetails.value.versions?.length) {
-                selectedVersion.value = packageDetails.value.versions[0].version;
+                const first = packageDetails.value.versions[0];
+                selectedVersionKey.value = first.version + '::' + first.architecture;
               }
             }
           } catch (e) {
@@ -468,7 +470,11 @@
 
         const currentVersionData = computed(() => {
           if (!packageDetails.value?.versions) return null;
-          return packageDetails.value.versions.find(v => v.version === selectedVersion.value) || packageDetails.value.versions[0];
+          return packageDetails.value.versions.find(v => (v.version + '::' + v.architecture) === selectedVersionKey.value) || packageDetails.value.versions[0];
+        });
+
+        const selectedVersion = computed(() => {
+          return currentVersionData.value?.version || selectedPackage.value?.latest_version || '';
         });
 
         const filteredPackages = computed(() => {
@@ -528,6 +534,7 @@
           selectedPackage,
           packageDetails,
           selectedVersion,
+          selectedVersionKey,
           currentVersionData,
           filteredPackages,
           paginatedPackages,

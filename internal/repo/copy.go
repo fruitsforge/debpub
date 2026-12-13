@@ -5,12 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
 	"slices"
 
+	"debpub/internal/compress"
 	"debpub/internal/config"
 	"debpub/internal/debian"
-	"debpub/internal/lock"
 	"debpub/internal/storage"
 )
 
@@ -92,13 +91,12 @@ func (c *Copier) CopyPackage(ctx context.Context, opts CopyOptions) (*CopyResult
 	var copiedStanzas []*debian.PackageStanza
 
 	for _, arch := range archs {
-		srcIndexPath := path.Join("dists", opts.FromCodename, opts.FromComponent, "binary-"+arch, "Packages")
-		idx, err := readPackagesIndex(ctx, c.storage, srcIndexPath)
+		idx, err := readBestPackagesIndex(ctx, c.storage, opts.FromCodename, opts.FromComponent, arch)
 		if err != nil {
 			if errors.Is(err, storage.ErrNotFound) {
 				continue
 			}
-			return nil, fmt.Errorf("copy: failed reading source index %s: %w", srcIndexPath, err)
+			return nil, fmt.Errorf("copy: failed reading source index for %s/%s/%s: %w", opts.FromCodename, opts.FromComponent, arch, err)
 		}
 
 		stanza := idx.Find(opts.Package, opts.Version)
@@ -121,24 +119,20 @@ func (c *Copier) CopyPackage(ctx context.Context, opts CopyOptions) (*CopyResult
 	}
 
 	// 2. Acquire distributed lock on the TARGET codename.
-	if c.cfg.LockEnabled {
-		locker := lock.NewLocker(lock.LockerOptions{
-			Backend:  c.storage,
-			Codename: opts.ToCodename,
-			Timeout:  c.cfg.LockTimeout,
-			TTL:      c.cfg.LockTTL,
-			Reason:   "debpub copy",
-			Metadata: c.cfg.ExtraMetadata,
-		})
-		if err := locker.Acquire(ctx); err != nil {
-			return nil, fmt.Errorf("copy: failed acquiring lock for target %s: %w", opts.ToCodename, err)
-		}
-		defer func() {
-			_ = locker.Release(context.Background())
-		}()
+	lockCtx, releaseLocks, err := acquireRepoLocks(ctx, c.cfg, c.storage, "debpub copy", false, opts.ToCodename)
+	if err != nil {
+		return nil, fmt.Errorf("copy: %w", err)
+	}
+	defer releaseLocks()
+	ctx = lockCtx
+
+	// 3. Stage and upload target Packages indices and all compressed variants.
+	type stagedCopyArch struct {
+		arch      string
+		outputs   []compress.Output
+		checksums []debian.IndexChecksum
 	}
 
-	// 3. Update target Packages indices and upload all compressed variants.
 	updatedRelPaths := make(map[string]bool)
 	var allIndexChecksums []debian.IndexChecksum
 	allArchs := make([]string, 0, len(matchedByArch))
@@ -150,28 +144,35 @@ func (c *Copier) CopyPackage(ctx context.Context, opts CopyOptions) (*CopyResult
 	}
 	slices.Sort(sortedArchs)
 
+	staged := make([]stagedCopyArch, 0, len(sortedArchs))
 	for _, arch := range sortedArchs {
 		stanza := matchedByArch[arch]
 		allArchs = append(allArchs, arch)
 
-		targetIndexPath := path.Join("dists", opts.ToCodename, opts.ToComponent, "binary-"+arch, "Packages")
-		targetIdx, err := readPackagesIndex(ctx, c.storage, targetIndexPath)
+		targetIdx, err := readBestPackagesIndex(ctx, c.storage, opts.ToCodename, opts.ToComponent, arch)
 		if err != nil {
 			if !errors.Is(err, storage.ErrNotFound) {
-				return nil, fmt.Errorf("copy: failed reading target index %s: %w", targetIndexPath, err)
+				return nil, fmt.Errorf("copy: failed reading target index for %s/%s/%s: %w", opts.ToCodename, opts.ToComponent, arch, err)
 			}
 			targetIdx = debian.NewIndex()
 		}
 
 		targetIdx.AddOrUpdate(stanza, c.cfg.PreserveVersions)
 
-		checksums, err := uploadCompressedIndex(ctx, c.storage, opts.ToCodename, opts.ToComponent, arch, targetIdx)
+		_, outputs, checksums, err := compressIndex(opts.ToCodename, opts.ToComponent, arch, targetIdx)
 		if err != nil {
 			return nil, fmt.Errorf("copy: %w", err)
 		}
+		staged = append(staged, stagedCopyArch{arch: arch, outputs: outputs, checksums: checksums})
 		for _, cs := range checksums {
 			updatedRelPaths[cs.Path] = true
 			allIndexChecksums = append(allIndexChecksums, cs)
+		}
+	}
+
+	for _, s := range staged {
+		if err := uploadIndexOutputs(ctx, c.storage, opts.ToCodename, opts.ToComponent, s.arch, s.outputs); err != nil {
+			return nil, fmt.Errorf("copy: %w", err)
 		}
 	}
 

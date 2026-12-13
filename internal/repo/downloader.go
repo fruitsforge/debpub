@@ -398,7 +398,7 @@ func resolveLocalPaths(absDest string, targets []downloadTarget, flatten bool) e
 		if err != nil {
 			return fmt.Errorf("download: failed resolving local path for %q: %w", remote, err)
 		}
-		if absLocal != absDest && !strings.HasPrefix(absLocal, destPrefix) {
+		if absLocal == absDest || !strings.HasPrefix(absLocal, destPrefix) {
 			return fmt.Errorf("download: unsafe remote path %q resolves outside destination", remote)
 		}
 
@@ -412,11 +412,11 @@ func resolveLocalPaths(absDest string, targets []downloadTarget, flatten bool) e
 }
 
 func isUnsafeRelativePath(p string) bool {
-	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") {
+	if p == "" || strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") || strings.Contains(p, "\\") {
 		return true
 	}
 	for part := range strings.SplitSeq(p, "/") {
-		if part == ".." {
+		if part == "" || part == "." || part == ".." {
 			return true
 		}
 	}

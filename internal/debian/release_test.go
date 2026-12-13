@@ -123,11 +123,26 @@ func TestParseRelease(t *testing.T) {
 
 func TestStripPGPClearsignDashEscape(t *testing.T) {
 	signed := "-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\nCodename: bookworm\nDescription: - - dash test\n- -Leading dash\n-----BEGIN PGP SIGNATURE-----\nMOCK\n-----END PGP SIGNATURE-----\n"
-	plain := stripPGPClearsign([]byte(signed))
+	plain, err := stripPGPClearsign([]byte(signed))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if !strings.Contains(string(plain), "-Leading dash") {
 		t.Errorf("expected unescaped leading dash, got:\n%s", string(plain))
 	}
 	if strings.Contains(string(plain), "BEGIN PGP") {
 		t.Errorf("expected PGP headers removed, got:\n%s", string(plain))
+	}
+
+	// Truncated clearsigned message must error
+	truncated := "-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\nCodename: bookworm\n-----BEGIN PGP SIGNATURE-----\nMOCK\n"
+	if _, err := stripPGPClearsign([]byte(truncated)); err == nil {
+		t.Error("expected error for truncated clearsigned message missing END PGP SIGNATURE")
+	}
+
+	// Trailing content after END PGP SIGNATURE must error
+	trailing := signed + "Codename: evil\n"
+	if _, err := stripPGPClearsign([]byte(trailing)); err == nil {
+		t.Error("expected error for trailing content after END PGP SIGNATURE")
 	}
 }

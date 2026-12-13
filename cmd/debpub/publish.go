@@ -52,6 +52,7 @@ Positional arguments can be:
 		if err != nil {
 			return fmt.Errorf("storage backend error: %w", err)
 		}
+		defer closeStorageBackend(ctx, backend)
 
 		publisher := repo.NewPublisher(cfg, backend, buildSigner())
 		return publisher.PublishDebFiles(ctx, debFiles)

@@ -149,37 +149,48 @@ fi
 # 3. Update files with new version
 info "Updating project version references to ${RAW_VERSION}..."
 
-# Temporary helper to replace content safely on macOS and Linux without sed -i incompatibilities
+# Track temporary files and guarantee cleanup on exit
+TMP_FILES=()
+cleanup_tmp() {
+    if (( ${#TMP_FILES[@]} > 0 )); then
+        rm -f "${TMP_FILES[@]}"
+    fi
+}
+trap cleanup_tmp EXIT
+
+# Temporary helper to replace content safely on macOS and Linux while preserving file permissions
 safe_replace() {
     local pattern="$1"
     local replacement="$2"
     local file="$3"
-    
+
     local tmp_file
     tmp_file="$(mktemp)"
+    TMP_FILES+=("${tmp_file}")
     sed "s|${pattern}|${replacement}|g" "${file}" > "${tmp_file}"
     if [[ "${DRY_RUN}" == "true" ]]; then
         diff -u "${file}" "${tmp_file}" || true
-        rm -f "${tmp_file}"
     else
-        mv "${tmp_file}" "${file}"
+        cat "${tmp_file}" > "${file}"
     fi
+    rm -f "${tmp_file}"
 }
 
 # Target 1: internal/version/version.go
 VERSION_GO="internal/version/version.go"
 if [[ -f "${VERSION_GO}" ]]; then
     tmp_file="$(mktemp)"
+    TMP_FILES+=("${tmp_file}")
     sed -e "s|Version = \"[^\"]*\"|Version = \"${RAW_VERSION}\"|g" \
         -e "s|Version=v[^\"]*\"|Version=v${RAW_VERSION}\"|g" \
         "${VERSION_GO}" > "${tmp_file}"
     if [[ "${DRY_RUN}" == "true" ]]; then
         echo "  [dry-run] Diff for ${VERSION_GO}:"
         diff -u "${VERSION_GO}" "${tmp_file}" || true
-        rm -f "${tmp_file}"
     else
-        mv "${tmp_file}" "${VERSION_GO}"
+        cat "${tmp_file}" > "${VERSION_GO}"
     fi
+    rm -f "${tmp_file}"
 else
     error "File not found: ${VERSION_GO}"
     exit 1
@@ -224,9 +235,15 @@ else
     git commit -m "chore: bump version to ${TAG_NAME}"
 fi
 
-# Create annotated tag if it does not already exist
+# Verify or create annotated tag on the final release commit HEAD
+NEW_HEAD="$(git rev-parse HEAD)"
 if git rev-parse "${TAG_NAME}" >/dev/null 2>&1; then
-    info "Annotated git tag ${TAG_NAME} already exists on HEAD."
+    TAG_COMMIT="$(git rev-parse "${TAG_NAME}^{commit}" 2>/dev/null || git rev-parse "${TAG_NAME}" 2>/dev/null)"
+    if [[ "${TAG_COMMIT}" != "${NEW_HEAD}" ]]; then
+        error "Local tag '${TAG_NAME}' points to ${TAG_COMMIT:0:7}, not release commit ${NEW_HEAD:0:7}. Delete it with 'git tag -d ${TAG_NAME}' and re-run."
+        exit 1
+    fi
+    info "Annotated git tag ${TAG_NAME} already exists on HEAD (${NEW_HEAD:0:7})."
 else
     info "Creating annotated git tag: ${TAG_NAME}..."
     git tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
@@ -238,12 +255,16 @@ echo -e "${GREEN}${BOLD}Release commit and tag ready:${NC}"
 git show --stat HEAD
 echo ""
 
-# 6. Push confirmation prompt
+# 6. Push confirmation prompt (explicit CLI flag overrides PUSH env var)
 DO_PUSH=false
 
-if [[ "${PUSH_MODE}" == "true" ]] || [[ "${PUSH:-}" == "true" ]]; then
+if [[ "${PUSH_MODE}" == "true" ]]; then
     DO_PUSH=true
 elif [[ "${PUSH_MODE}" == "false" ]]; then
+    DO_PUSH=false
+elif [[ "${PUSH:-}" == "true" ]]; then
+    DO_PUSH=true
+elif [[ "${PUSH:-}" == "false" ]]; then
     DO_PUSH=false
 else
     # Interactive prompt (default)

@@ -1,10 +1,14 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"maps"
 	"os"
+	"os/signal"
+	"slices"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -20,9 +24,10 @@ var (
 	cfg        *config.Config
 
 	rootCmd = &cobra.Command{
-		Use:     "debpub",
-		Version: version.Version,
-		Short:   "debpub is a modern, high-performance stateless Debian repository publishing tool",
+		Use:           "debpub",
+		Version:       version.Version,
+		SilenceErrors: true,
+		Short:         "debpub is a modern, high-performance stateless Debian repository publishing tool",
 		Long: `debpub is a stateless Debian repository management and publishing tool in Go.
 It supports distributed locking on AWS S3 (and S3-compatible backends), SFTP,
 and local filesystems, generating gzip, bzip2, and xz compressed indices,
@@ -57,9 +62,12 @@ Additional help topics:{{range .Commands}}{{if .IsAdditionalHelpTopicCommand}}
 Use "{{.CommandPath}} [command] --help" for more information about a command.{{end}}
 `
 
-// Execute runs the debpub CLI command hierarchy.
+// Execute runs the debpub CLI command hierarchy with OS signal cancellation.
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := rootCmd.ExecuteContext(ctx)
+	stop()
+	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
@@ -94,6 +102,8 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfg.SFTPUser, "sftp-user", "", "SFTP username (defaults to current system user if unset)")
 	rootCmd.PersistentFlags().StringVar(&cfg.SFTPPassword, "sftp-password", "", "SFTP password")
 	rootCmd.PersistentFlags().StringVar(&cfg.SFTPKeyPath, "sftp-key", "", "SFTP SSH private key file path")
+	rootCmd.PersistentFlags().StringVar(&cfg.SFTPKnownHosts, "sftp-known-hosts", "", "Path to SSH known_hosts file for SFTP host key verification (defaults to ~/.ssh/known_hosts)")
+	rootCmd.PersistentFlags().BoolVar(&cfg.SFTPInsecureIgnoreHostKey, "sftp-insecure-ignore-host-key", false, "Disable SSH host key verification for SFTP (insecure; for ephemeral CI/testing only)")
 
 	// Lock Flags
 	rootCmd.PersistentFlags().BoolVar(&cfg.LockEnabled, "lock", cfg.LockEnabled, "Enable distributed repository locking")
@@ -171,6 +181,8 @@ func loadConfigWithPrecedence(cmd *cobra.Command) error {
 	applyStringIfNotChanged(cmd, "sftp-user", &cfg.SFTPUser, fileCfg.SFTPUser)
 	applyStringIfNotChanged(cmd, "sftp-password", &cfg.SFTPPassword, fileCfg.SFTPPassword)
 	applyStringIfNotChanged(cmd, "sftp-key", &cfg.SFTPKeyPath, fileCfg.SFTPKeyPath)
+	applyStringIfNotChanged(cmd, "sftp-known-hosts", &cfg.SFTPKnownHosts, fileCfg.SFTPKnownHosts)
+	applyBoolIfNotChanged(cmd, "sftp-insecure-ignore-host-key", &cfg.SFTPInsecureIgnoreHostKey, fileCfg.SFTPInsecureIgnoreHostKey)
 	applyBoolIfNotChanged(cmd, "lock", &cfg.LockEnabled, fileCfg.LockEnabled)
 	applyDurationIfNotChanged(cmd, "lock-timeout", &cfg.LockTimeout, fileCfg.LockTimeout)
 	applyDurationIfNotChanged(cmd, "lock-ttl", &cfg.LockTTL, fileCfg.LockTTL)
@@ -180,6 +192,9 @@ func loadConfigWithPrecedence(cmd *cobra.Command) error {
 	applyStringIfNotChanged(cmd, "description", &cfg.Description, fileCfg.Description)
 	applyBoolIfNotChanged(cmd, "preserve-versions", &cfg.PreserveVersions, fileCfg.PreserveVersions)
 	applyBoolIfNotChanged(cmd, "sign", &cfg.Sign, fileCfg.Sign)
+	if !cmd.Flags().Changed("sign") && fileCfg.SignExplicit {
+		cfg.SignExplicit = true
+	}
 	applyStringIfNotChanged(cmd, "gpg-key", &cfg.GPGKey, fileCfg.GPGKey)
 	applyStringIfNotChanged(cmd, "gpg-passphrase", &cfg.GPGPassphrase, fileCfg.GPGPassphrase)
 	applyIntIfNotChanged(cmd, "server-port", &cfg.ServerPort, fileCfg.ServerPort)
@@ -187,6 +202,12 @@ func loadConfigWithPrecedence(cmd *cobra.Command) error {
 	applyStringIfNotChanged(cmd, "server-tls-cert", &cfg.ServerTLSCert, fileCfg.ServerTLSCert)
 	applyStringIfNotChanged(cmd, "server-tls-key", &cfg.ServerTLSKey, fileCfg.ServerTLSKey)
 
+	if len(fileCfg.Architectures) > 0 {
+		cfg.Architectures = slices.Clone(fileCfg.Architectures)
+	}
+	if len(fileCfg.GPGExtraArgs) > 0 {
+		cfg.GPGExtraArgs = slices.Clone(fileCfg.GPGExtraArgs)
+	}
 	maps.Copy(cfg.ExtraMetadata, fileCfg.ExtraMetadata)
 
 	return nil

@@ -6,6 +6,7 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -79,33 +80,48 @@ func buildReleaseManifest(cfg *config.Config, codename string, archs, comps []st
 }
 
 func publishReleaseManifest(ctx context.Context, backend storage.StorageBackend, signer debian.Signer, sign bool, codename string, manifest *debian.ReleaseManifest) error {
-	releaseData := debian.GenerateRelease(manifest)
-	releasePath := path.Join("dists", codename, "Release")
+	if sign && signer == nil {
+		return errors.New("phase 3: release signing enabled but GPG signer is nil")
+	}
 
-	slog.Info("Phase 3: Publishing Release manifest", "path", releasePath)
+	releaseData := debian.GenerateRelease(manifest)
+	var sigData, inReleaseData []byte
+	if sign {
+		slog.InfoContext(ctx, "Phase 3: Signing Release manifest with GPG")
+		var err error
+		sigData, err = signer.SignDetached(ctx, releaseData)
+		if err != nil {
+			return fmt.Errorf("failed creating detached Release.gpg signature: %w", err)
+		}
+		inReleaseData, err = signer.SignClear(ctx, releaseData)
+		if err != nil {
+			return fmt.Errorf("failed creating inline InRelease signature: %w", err)
+		}
+	}
+
+	releasePath := path.Join("dists", codename, "Release")
+	slog.InfoContext(ctx, "Phase 3: Publishing Release manifest", "path", releasePath)
 	if err := backend.PutBytes(ctx, releasePath, releaseData, "text/plain"); err != nil {
 		return fmt.Errorf("phase 3: failed uploading Release: %w", err)
 	}
 
-	if signer != nil && sign {
-		slog.Info("Phase 3: Signing Release manifest with GPG")
-
-		sigData, err := signer.SignDetached(ctx, releaseData)
-		if err != nil {
-			return fmt.Errorf("failed creating detached Release.gpg signature: %w", err)
-		}
+	if sign {
 		gpgPath := path.Join("dists", codename, "Release.gpg")
 		if err := backend.PutBytes(ctx, gpgPath, sigData, "application/pgp-signature"); err != nil {
 			return fmt.Errorf("failed uploading Release.gpg: %w", err)
 		}
-
-		inReleaseData, err := signer.SignClear(ctx, releaseData)
-		if err != nil {
-			return fmt.Errorf("failed creating inline InRelease signature: %w", err)
-		}
 		inReleasePath := path.Join("dists", codename, "InRelease")
 		if err := backend.PutBytes(ctx, inReleasePath, inReleaseData, "text/plain"); err != nil {
 			return fmt.Errorf("failed uploading InRelease: %w", err)
+		}
+		return nil
+	}
+
+	// Clean up any stale signature files when publishing unsigned Release.
+	for _, stale := range []string{"Release.gpg", "InRelease"} {
+		stalePath := path.Join("dists", codename, stale)
+		if err := backend.Delete(ctx, stalePath); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return fmt.Errorf("phase 3: failed removing stale %s: %w", stalePath, err)
 		}
 	}
 	return nil

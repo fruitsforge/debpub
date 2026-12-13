@@ -3,6 +3,7 @@ package debian
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -79,13 +80,6 @@ func (s *GPGSigner) runGPG(ctx context.Context, args []string, input []byte) ([]
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	if passWriter != nil {
-		go func() {
-			defer func() { _ = passWriter.Close() }()
-			_, _ = passWriter.WriteString(s.Passphrase + "\n")
-		}()
-	}
-
 	slog.DebugContext(ctx, "Executing gpg signing command",
 		"args", cmdArgs,
 		"keyID", s.KeyID,
@@ -93,11 +87,39 @@ func (s *GPGSigner) runGPG(ctx context.Context, args []string, input []byte) ([]
 		"inputBytes", len(input),
 	)
 
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Start(); err != nil {
+		if passWriter != nil {
+			_ = passWriter.Close()
+		}
+		return nil, fmt.Errorf("gpg start failed: %w", err)
+	}
+	// Close parent's read end immediately after child inherits it.
+	if passReader != nil {
+		_ = passReader.Close()
+	}
+
+	var passErrCh chan error
+	if passWriter != nil {
+		passErrCh = make(chan error, 1)
+		go func() {
+			_, wErr := passWriter.WriteString(s.Passphrase + "\n")
+			cErr := passWriter.Close()
+			passErrCh <- errors.Join(wErr, cErr)
+		}()
+	}
+
+	waitErr := cmd.Wait()
+	if passErrCh != nil {
+		if pErr := <-passErrCh; pErr != nil && waitErr == nil {
+			return nil, fmt.Errorf("gpg passphrase pipe write failed: %w", pErr)
+		}
+	}
+
+	if waitErr != nil {
 		if stderr.Len() > 0 {
 			slog.DebugContext(ctx, "gpg stderr output", "stderr", stderr.String())
 		}
-		return nil, fmt.Errorf("gpg execution failed (%s): %w", stringsTrim(stderr.String()), err)
+		return nil, fmt.Errorf("gpg execution failed (%s): %w", stringsTrim(stderr.String()), waitErr)
 	}
 	if stderr.Len() > 0 {
 		slog.DebugContext(ctx, "gpg stderr output", "stderr", stderr.String())

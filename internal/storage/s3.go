@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -212,19 +213,20 @@ func (s *S3Backend) PutIfNotExist(ctx context.Context, path string, data []byte)
 			return nil
 		}
 
-		// Check if PreconditionFailed (HTTP 412)
+		// Check if PreconditionFailed (HTTP 412) or ConditionalRequestConflict (HTTP 409)
 		var respErr *awshttp.ResponseError
-		if errors.As(err, &respErr) && respErr.HTTPStatusCode() == 412 {
+		if errors.As(err, &respErr) && (respErr.HTTPStatusCode() == 412 || respErr.HTTPStatusCode() == 409) {
 			return ErrAlreadyExists
 		}
 		var apiErr smithy.APIError
-		if errors.As(err, &apiErr) && apiErr.ErrorCode() == "PreconditionFailed" {
+		if errors.As(err, &apiErr) && (apiErr.ErrorCode() == "PreconditionFailed" || apiErr.ErrorCode() == "ConditionalRequestConflict") {
 			return ErrAlreadyExists
 		}
 
-		// If server returned 400 or 501 (e.g. older MinIO or Ceph not supporting If-None-Match), fallback
-		if errors.As(err, &respErr) && (respErr.HTTPStatusCode() == 400 || respErr.HTTPStatusCode() == 501) {
-			// Fallback to legacy optimistic check-then-put
+		// Only fallback when endpoint explicitly reports NotImplemented (501)
+		if errors.As(err, &respErr) && respErr.HTTPStatusCode() == 501 {
+			slog.WarnContext(ctx, "S3 endpoint does not support If-None-Match (501); falling back to legacy non-atomic locking",
+				"bucket", s.bucket, "key", key)
 			return s.putIfNotExistLegacy(ctx, path, data)
 		}
 

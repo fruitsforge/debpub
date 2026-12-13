@@ -57,6 +57,7 @@ Examples:
 		if err != nil {
 			return fmt.Errorf("storage backend error: %w", err)
 		}
+		defer closeStorageBackend(ctx, backend)
 
 		targetComponent := copyToComponent
 		if targetComponent == "" {

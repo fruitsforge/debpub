@@ -11,40 +11,43 @@ import (
 
 // Config represents the complete debpub runtime configuration.
 type Config struct {
-	Storage          string            `json:"storage"`
-	Bucket           string            `json:"bucket"`
-	Prefix           string            `json:"prefix"`
-	Codename         string            `json:"codename"`
-	Component        string            `json:"component"`
-	Architectures    []string          `json:"architectures"`
-	PreserveVersions bool              `json:"preserve_versions"`
-	Origin           string            `json:"origin"`
-	Label            string            `json:"label"`
-	Suite            string            `json:"suite"`
-	Description      string            `json:"description"`
-	Sign             bool              `json:"sign"`
-	GPGKey           string            `json:"gpg_key"`
-	GPGPassphrase    string            `json:"gpg_passphrase"`
-	GPGExtraArgs     []string          `json:"gpg_extra_args"`
-	LockEnabled      bool              `json:"lock_enabled"`
-	LockTimeout      time.Duration     `json:"lock_timeout"`
-	LockTTL          time.Duration     `json:"lock_ttl"`
-	S3Endpoint       string            `json:"s3_endpoint"`
-	S3ForcePathStyle bool              `json:"s3_force_path_style"`
-	S3LegacyLocking  bool              `json:"s3_legacy_locking"`
-	S3Profile        string            `json:"s3_profile"`
-	S3Region         string            `json:"s3_region"`
-	SFTPHost         string            `json:"sftp_host"`
-	SFTPPort         int               `json:"sftp_port"`
-	SFTPUser         string            `json:"sftp_user"`
-	SFTPPassword     string            `json:"sftp_password"`
-	SFTPKeyPath      string            `json:"sftp_key_path"`
-	LocalDir         string            `json:"local_dir"`
-	ServerPort       int               `json:"server_port"`
-	ServerBind       string            `json:"server_bind"`
-	ServerTLSCert    string            `json:"server_tls_cert"`
-	ServerTLSKey     string            `json:"server_tls_key"`
-	ExtraMetadata    map[string]string `json:"extra_metadata"`
+	Storage                   string            `json:"storage"`
+	Bucket                    string            `json:"bucket"`
+	Prefix                    string            `json:"prefix"`
+	Codename                  string            `json:"codename"`
+	Component                 string            `json:"component"`
+	Architectures             []string          `json:"architectures"`
+	PreserveVersions          bool              `json:"preserve_versions"`
+	Origin                    string            `json:"origin"`
+	Label                     string            `json:"label"`
+	Suite                     string            `json:"suite"`
+	Description               string            `json:"description"`
+	Sign                      bool              `json:"sign"`
+	GPGKey                    string            `json:"gpg_key"`
+	GPGPassphrase             string            `json:"gpg_passphrase"`
+	GPGExtraArgs              []string          `json:"gpg_extra_args"`
+	LockEnabled               bool              `json:"lock_enabled"`
+	LockTimeout               time.Duration     `json:"lock_timeout"`
+	LockTTL                   time.Duration     `json:"lock_ttl"`
+	S3Endpoint                string            `json:"s3_endpoint"`
+	S3ForcePathStyle          bool              `json:"s3_force_path_style"`
+	S3LegacyLocking           bool              `json:"s3_legacy_locking"`
+	S3Profile                 string            `json:"s3_profile"`
+	S3Region                  string            `json:"s3_region"`
+	SFTPHost                  string            `json:"sftp_host"`
+	SFTPPort                  int               `json:"sftp_port"`
+	SFTPUser                  string            `json:"sftp_user"`
+	SFTPPassword              string            `json:"sftp_password"`
+	SFTPKeyPath               string            `json:"sftp_key_path"`
+	SFTPKnownHosts            string            `json:"sftp_known_hosts"`
+	SFTPInsecureIgnoreHostKey bool              `json:"sftp_insecure_ignore_host_key"`
+	LocalDir                  string            `json:"local_dir"`
+	ServerPort                int               `json:"server_port"`
+	ServerBind                string            `json:"server_bind"`
+	ServerTLSCert             string            `json:"server_tls_cert"`
+	ServerTLSKey              string            `json:"server_tls_key"`
+	ExtraMetadata             map[string]string `json:"extra_metadata"`
+	SignExplicit              bool              `json:"-"`
 }
 
 // ConfigFileSchema represents the JSON structure for debpub.json.
@@ -104,11 +107,13 @@ type S3Config struct {
 
 // SFTPConfig holds remote SFTP storage parameters in configuration files.
 type SFTPConfig struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	User     string `json:"user"`
-	Password string `json:"password"`
-	KeyPath  string `json:"key_path"`
+	Host                  string `json:"host"`
+	Port                  int    `json:"port"`
+	User                  string `json:"user"`
+	Password              string `json:"password"`
+	KeyPath               string `json:"key_path"`
+	KnownHosts            string `json:"known_hosts"`
+	InsecureIgnoreHostKey *bool  `json:"insecure_ignore_host_key"`
 }
 
 // DefaultConfig returns baseline configuration defaults.
@@ -195,6 +200,7 @@ func LoadConfigFile(path string, target *Config) error {
 	if schema.GPG != nil {
 		if schema.GPG.Sign != nil {
 			target.Sign = *schema.GPG.Sign
+			target.SignExplicit = true
 		}
 		if schema.GPG.Key != "" {
 			target.GPGKey = schema.GPG.Key
@@ -212,14 +218,24 @@ func LoadConfigFile(path string, target *Config) error {
 			target.LockEnabled = *schema.Lock.Enabled
 		}
 		if schema.Lock.Timeout != nil {
-			if d, err := parseJSONDuration(schema.Lock.Timeout); err == nil && d > 0 {
-				target.LockTimeout = d
+			d, err := parseJSONDuration(schema.Lock.Timeout)
+			if err != nil {
+				return fmt.Errorf("config: invalid lock.timeout %v in %q: %w", schema.Lock.Timeout, path, err)
 			}
+			if d <= 0 {
+				return fmt.Errorf("config: lock.timeout must be positive in %q, got %v", path, d)
+			}
+			target.LockTimeout = d
 		}
 		if schema.Lock.TTL != nil {
-			if d, err := parseJSONDuration(schema.Lock.TTL); err == nil && d > 0 {
-				target.LockTTL = d
+			d, err := parseJSONDuration(schema.Lock.TTL)
+			if err != nil {
+				return fmt.Errorf("config: invalid lock.ttl %v in %q: %w", schema.Lock.TTL, path, err)
 			}
+			if d <= 0 {
+				return fmt.Errorf("config: lock.ttl must be positive in %q, got %v", path, d)
+			}
+			target.LockTTL = d
 		}
 	}
 
@@ -257,9 +273,20 @@ func LoadConfigFile(path string, target *Config) error {
 		if schema.SFTP.KeyPath != "" {
 			target.SFTPKeyPath = schema.SFTP.KeyPath
 		}
+		if schema.SFTP.KnownHosts != "" {
+			target.SFTPKnownHosts = schema.SFTP.KnownHosts
+		}
+		if schema.SFTP.InsecureIgnoreHostKey != nil {
+			target.SFTPInsecureIgnoreHostKey = *schema.SFTP.InsecureIgnoreHostKey
+		}
 	}
 
-	maps.Copy(target.ExtraMetadata, schema.Metadata)
+	if len(schema.Metadata) > 0 {
+		if target.ExtraMetadata == nil {
+			target.ExtraMetadata = make(map[string]string, len(schema.Metadata))
+		}
+		maps.Copy(target.ExtraMetadata, schema.Metadata)
+	}
 
 	return nil
 }
@@ -272,7 +299,7 @@ func parseJSONDuration(val any) (time.Duration, error) {
 		if v < 0 {
 			return 0, fmt.Errorf("duration cannot be negative: %v", v)
 		}
-		return time.Duration(v) * time.Second, nil
+		return time.Duration(v * float64(time.Second)), nil
 	case int:
 		if v < 0 {
 			return 0, fmt.Errorf("duration cannot be negative: %d", v)

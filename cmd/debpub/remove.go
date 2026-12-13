@@ -54,6 +54,7 @@ Examples:
 		if err != nil {
 			return fmt.Errorf("storage backend error: %w", err)
 		}
+		defer closeStorageBackend(ctx, backend)
 
 		opts := repo.RemoveOptions{
 			Package:      args[0],
@@ -103,6 +104,16 @@ Examples:
 				_, _ = fmt.Fprintln(errOut, "Removal cancelled.")
 				return nil
 			}
+
+			allowed := make([]repo.RemoveTarget, 0, len(planned))
+			for _, stanza := range planned {
+				allowed = append(allowed, repo.RemoveTarget{
+					Package:      stanza.Package,
+					Version:      stanza.Version,
+					Architecture: stanza.Architecture,
+				})
+			}
+			opts.AllowedTargets = allowed
 		}
 
 		res, err := remover.RemovePackage(ctx, opts)

@@ -5,16 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
 	"slices"
 	"strings"
 
+	"debpub/internal/compress"
 	"debpub/internal/config"
 	"debpub/internal/debian"
-	"debpub/internal/lock"
 	"debpub/internal/logging"
 	"debpub/internal/storage"
 )
+
+// RemoveTarget uniquely identifies a package stanza confirmed for removal.
+type RemoveTarget struct {
+	Package      string
+	Version      string
+	Architecture string
+}
 
 // RemoveOptions specifies the target package, filters, and pool cleanup behavior for removal.
 type RemoveOptions struct {
@@ -24,6 +30,8 @@ type RemoveOptions struct {
 	Version      string
 	Architecture string
 	Purge        bool
+	// AllowedTargets optionally restricts removal to an operator-confirmed set of package stanzas.
+	AllowedTargets []RemoveTarget
 }
 
 // RemoveResult summarizes the package stanzas removed from indices and any pool binaries purged or retained.
@@ -92,14 +100,13 @@ func (r *Remover) PlanRemove(ctx context.Context, opts RemoveOptions) ([]*debian
 
 	var matched []*debian.PackageStanza
 	for _, arch := range archs {
-		indexPath := path.Join("dists", opts.Codename, opts.Component, "binary-"+arch, "Packages")
-		idx, err := readPackagesIndex(ctx, r.storage, indexPath)
+		idx, err := readBestPackagesIndex(ctx, r.storage, opts.Codename, opts.Component, arch)
 		if err != nil {
 			if errors.Is(err, storage.ErrNotFound) {
-				logging.Trace(ctx, "Packages index not found during removal plan; skipping", "path", indexPath, "arch", arch)
+				logging.Trace(ctx, "Packages index not found during removal plan; skipping", "codename", opts.Codename, "component", opts.Component, "arch", arch)
 				continue
 			}
-			return nil, fmt.Errorf("remove: failed reading index %s: %w", indexPath, err)
+			return nil, fmt.Errorf("remove: failed reading index for %s/%s/%s: %w", opts.Codename, opts.Component, arch, err)
 		}
 
 		found := idx.FindAll(opts.Package, opts.Version)
@@ -138,55 +145,81 @@ func (r *Remover) RemovePackage(ctx context.Context, opts RemoveOptions) (*Remov
 		"purge", opts.Purge,
 	)
 
-	// 1. Acquire distributed lock on target codename.
-	if r.cfg.LockEnabled {
-		locker := lock.NewLocker(lock.LockerOptions{
-			Backend:  r.storage,
-			Codename: opts.Codename,
-			Timeout:  r.cfg.LockTimeout,
-			TTL:      r.cfg.LockTTL,
-			Reason:   "debpub remove",
-			Metadata: r.cfg.ExtraMetadata,
-		})
-		if err := locker.Acquire(ctx); err != nil {
-			return nil, fmt.Errorf("remove: failed acquiring lock for %s: %w", opts.Codename, err)
+	// 1. Acquire distributed lock(s). When purging shared pool/, lock pool/.lock + all dists/.
+	var lockCtx context.Context
+	var releaseLocks func()
+	if opts.Purge {
+		lockCtx, releaseLocks, err = acquirePoolAndAllDistLocks(ctx, r.cfg, r.storage, "debpub remove --purge", opts.Codename)
+	} else {
+		lockCtx, releaseLocks, err = acquireRepoLocks(ctx, r.cfg, r.storage, "debpub remove", false, opts.Codename)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("remove: %w", err)
+	}
+	defer releaseLocks()
+	ctx = lockCtx
+
+	var allowedSet map[RemoveTarget]bool
+	if len(opts.AllowedTargets) > 0 {
+		allowedSet = make(map[RemoveTarget]bool, len(opts.AllowedTargets))
+		for _, t := range opts.AllowedTargets {
+			allowedSet[t] = true
 		}
-		defer func() {
-			_ = locker.Release(context.Background())
-		}()
 	}
 
-	// 2. Discover architectures and remove matched stanzas from each affected Packages index.
+	// 2. Discover architectures and stage removal from each affected Packages index.
 	archs, err := discoverComponentArchs(ctx, r.storage, opts.Codename, opts.Component, opts.Architecture)
 	if err != nil {
 		return nil, fmt.Errorf("remove: failed discovering architectures: %w", err)
 	}
 	slog.DebugContext(ctx, "Discovered architectures for removal", "archs", archs, "count", len(archs))
 
+	type stagedRemovalArch struct {
+		arch      string
+		outputs   []compress.Output
+		checksums []debian.IndexChecksum
+	}
+
+	var staged []stagedRemovalArch
 	updatedRelPaths := make(map[string]bool)
 	var allIndexChecksums []debian.IndexChecksum
 	var touchedArchs []string
 	var removedStanzas []*debian.PackageStanza
 
 	for _, arch := range archs {
-		indexPath := path.Join("dists", opts.Codename, opts.Component, "binary-"+arch, "Packages")
-		idx, err := readPackagesIndex(ctx, r.storage, indexPath)
+		idx, err := readBestPackagesIndex(ctx, r.storage, opts.Codename, opts.Component, arch)
 		if err != nil {
 			if errors.Is(err, storage.ErrNotFound) {
-				logging.Trace(ctx, "Packages index not found; skipping architecture", "path", indexPath, "arch", arch)
+				logging.Trace(ctx, "Packages index not found; skipping architecture", "codename", opts.Codename, "component", opts.Component, "arch", arch)
 				continue
 			}
-			return nil, fmt.Errorf("remove: failed reading index %s: %w", indexPath, err)
+			return nil, fmt.Errorf("remove: failed reading index for %s/%s/%s: %w", opts.Codename, opts.Component, arch, err)
 		}
 
 		matched := idx.FindAll(opts.Package, opts.Version)
+		if len(allowedSet) > 0 {
+			filtered := make([]*debian.PackageStanza, 0, len(matched))
+			for _, stanza := range matched {
+				if allowedSet[RemoveTarget{Package: stanza.Package, Version: stanza.Version, Architecture: stanza.Architecture}] {
+					filtered = append(filtered, stanza)
+				}
+			}
+			matched = filtered
+		}
 		if len(matched) == 0 {
 			logging.Trace(ctx, "No matching package stanzas in architecture index",
 				"package", opts.Package, "version", opts.Version, "arch", arch)
 			continue
 		}
 
-		idx.Remove(opts.Package, opts.Version)
+		if len(allowedSet) > 0 {
+			for _, stanza := range matched {
+				idx.Remove(stanza.Package, stanza.Version)
+			}
+		} else {
+			idx.Remove(opts.Package, opts.Version)
+		}
+
 		for _, stanza := range matched {
 			slog.InfoContext(ctx, "Removed package stanza from index",
 				"package", stanza.Package,
@@ -198,12 +231,11 @@ func (r *Remover) RemovePackage(ctx context.Context, opts RemoveOptions) (*Remov
 		removedStanzas = append(removedStanzas, matched...)
 		touchedArchs = append(touchedArchs, arch)
 
-		slog.DebugContext(ctx, "Recompressing and uploading updated Packages index",
-			"path", indexPath, "arch", arch, "remainingPackages", len(idx.Packages))
-		checksums, err := uploadCompressedIndex(ctx, r.storage, opts.Codename, opts.Component, arch, idx)
+		_, outputs, checksums, err := compressIndex(opts.Codename, opts.Component, arch, idx)
 		if err != nil {
 			return nil, fmt.Errorf("remove: %w", err)
 		}
+		staged = append(staged, stagedRemovalArch{arch: arch, outputs: outputs, checksums: checksums})
 		for _, cs := range checksums {
 			updatedRelPaths[cs.Path] = true
 			allIndexChecksums = append(allIndexChecksums, cs)
@@ -213,6 +245,12 @@ func (r *Remover) RemovePackage(ctx context.Context, opts RemoveOptions) (*Remov
 	if len(removedStanzas) == 0 {
 		return nil, fmt.Errorf("%w: package=%q version=%q arch=%q in %s/%s",
 			ErrPackageNotFound, opts.Package, opts.Version, opts.Architecture, opts.Codename, opts.Component)
+	}
+
+	for _, s := range staged {
+		if err := uploadIndexOutputs(ctx, r.storage, opts.Codename, opts.Component, s.arch, s.outputs); err != nil {
+			return nil, fmt.Errorf("remove: %w", err)
+		}
 	}
 
 	// 3. Preserve untouched existing indices and activate Release manifest (with optional GPG signing).
@@ -263,6 +301,9 @@ func (r *Remover) purgeUnreferencedPoolFiles(ctx context.Context, removed []*deb
 		fn := strings.TrimPrefix(stanza.Filename, "/")
 		if fn == "" || candidateSet[fn] {
 			continue
+		}
+		if isUnsafeRelativePath(fn) || !strings.HasPrefix(fn, "pool/") {
+			return nil, nil, fmt.Errorf("refusing to purge unsafe or non-pool filename %q", stanza.Filename)
 		}
 		candidateSet[fn] = true
 		candidates = append(candidates, fn)
