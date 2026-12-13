@@ -126,6 +126,53 @@ func discoverPoolPackages(ctx context.Context, backend storage.StorageBackend, c
 	return byComponent, nil
 }
 
+// listAllPoolPackageFiles scans pool/ for all Debian binary package files (.deb, .udeb, .ddeb),
+// skipping hidden files/directories (e.g. .lock, .debpub-tmp-*, .DS_Store), and returns sorted paths.
+func listAllPoolPackageFiles(ctx context.Context, backend storage.StorageBackend) ([]string, error) {
+	logging.Trace(ctx, "Scanning pool/ for all Debian package files")
+	entries, err := backend.List(ctx, "pool")
+	if err != nil {
+		return nil, fmt.Errorf("failed listing pool/: %w", err)
+	}
+
+	seen := make(map[string]bool, len(entries))
+	files := make([]string, 0, len(entries))
+
+	for _, item := range entries {
+		clean := strings.TrimPrefix(item, "/")
+		rel, ok := strings.CutPrefix(clean, "pool/")
+		if !ok || rel == "" {
+			continue
+		}
+		if hasHiddenPathSegment(rel) {
+			logging.Trace(ctx, "Skipping hidden pool entry", "path", clean)
+			continue
+		}
+		if !debian.IsDebPackageFile(clean) {
+			logging.Trace(ctx, "Skipping non-package pool entry", "path", clean)
+			continue
+		}
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		files = append(files, clean)
+	}
+
+	slices.Sort(files)
+	slog.DebugContext(ctx, "Completed pool/ package file scan", "count", len(files))
+	return files, nil
+}
+
+func hasHiddenPathSegment(relPath string) bool {
+	for seg := range strings.SplitSeq(relPath, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
 // packageToStanza converts a parsed DebPackage and its repository-relative filename into a PackageStanza.
 func packageToStanza(pkg *debian.DebPackage, filename string) *debian.PackageStanza {
 	return &debian.PackageStanza{

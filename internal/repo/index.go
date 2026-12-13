@@ -85,6 +85,36 @@ func discoverAllDistIndices(ctx context.Context, backend storage.StorageBackend)
 	return targets, nil
 }
 
+// discoverDistCodenames enumerates all sorted active distribution codenames present under dists/.
+func discoverDistCodenames(ctx context.Context, backend storage.StorageBackend) ([]string, error) {
+	logging.Trace(ctx, "Discovering distribution codenames under dists/")
+	entries, err := backend.List(ctx, "dists")
+	if err != nil {
+		return nil, fmt.Errorf("failed listing dists/: %w", err)
+	}
+
+	discovered := make(map[string]bool)
+	for _, item := range entries {
+		clean := strings.TrimPrefix(item, "/")
+		rel, ok := strings.CutPrefix(clean, "dists/")
+		if !ok {
+			continue
+		}
+		parts := strings.Split(rel, "/")
+		if len(parts) >= 2 && parts[0] != "" && !strings.HasPrefix(parts[0], ".") {
+			discovered[parts[0]] = true
+		}
+	}
+
+	codenames := make([]string, 0, len(discovered))
+	for c := range discovered {
+		codenames = append(codenames, c)
+	}
+	slices.Sort(codenames)
+	slog.DebugContext(ctx, "Discovered distribution codenames", "codenames", codenames, "count", len(codenames))
+	return codenames, nil
+}
+
 func discoverComponentArchs(ctx context.Context, backend storage.StorageBackend, codename, component, filterArch string) ([]string, error) {
 	if filterArch != "" {
 		return []string{filterArch}, nil

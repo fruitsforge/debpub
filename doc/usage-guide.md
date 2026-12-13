@@ -43,6 +43,9 @@ This guide provides practical examples, common usage patterns, and advanced reci
   - [Removing a Specific Version & Architecture](#removing-a-specific-version--architecture)
   - [Non-Interactive Removal in CI/CD (`-y`)](#non-interactive-removal-in-cicd--y)
   - [Safe Pool Cleanup Across Multiple Distributions (`--purge`)](#safe-pool-cleanup-across-multiple-distributions---purge)
+- [11. Garbage Collecting Orphaned Pool Files (`debpub clean`)](#11-garbage-collecting-orphaned-pool-files-debpub-clean)
+  - [Previewing Reclaimable Storage (`--dry-run`)](#previewing-reclaimable-storage---dry-run)
+  - [Interactive & Scheduled CI/CD Pruning (`-y`)](#interactive--scheduled-cicd-pruning--y)
 
 ---
 
@@ -471,3 +474,37 @@ debpub remove my-app \
 ```
 
 Before deleting any `.deb` binary, `debpub` scans all `Packages` indices across every distribution and component under `dists/`. If a binary was promoted to another distribution (e.g. via `debpub copy` from `bookworm-test` to `bookworm`), it is automatically retained until no index references it.
+
+---
+
+## 11. Garbage Collecting Orphaned Pool Files (`debpub clean`)
+
+Over time, removing packages without `--purge`, replacing older versions when `--preserve-versions=false`, or interrupted uploads can leave unreferenced `.deb` binaries in `pool/`. `debpub clean` (also available as `debpub gc` or `debpub prune`) scans every `Packages` index across all distributions and components under `dists/` and removes any `.deb`/`.udeb`/`.ddeb` file in `pool/` that is no longer referenced.
+
+### Previewing Reclaimable Storage (`--dry-run`)
+
+Always preview what will be reclaimed before deleting binaries from production storage. `--dry-run` is completely read-only and does not acquire repository locks:
+
+```bash
+debpub clean \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --dry-run
+```
+
+### Interactive & Scheduled CI/CD Pruning (`-y`)
+
+Run interactively to inspect the orphaned file table and confirm before locking and deleting:
+
+```bash
+debpub prune --dir /var/www/repos/apt
+```
+
+For scheduled maintenance jobs (e.g., weekly GitHub Actions or cron pipelines), pass `-y` (`--yes`) to skip the confirmation prompt. `debpub` automatically acquires distributed locks across `pool/` and all active distributions before re-scanning and deleting orphans:
+
+```bash
+debpub gc \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --yes
+```

@@ -419,3 +419,60 @@ debpub rm my-app -c bookworm -m contrib --version 1.0.0 --purge -y --gpg-key "su
 | `--label` | | string | | Custom repository `Label` header |
 | `--suite` | | string | `--codename` | Custom repository `Suite` header |
 | `--description` | | string | | Custom repository `Description` header |
+
+---
+
+## 8. `debpub clean` (aliases: `gc`, `prune`)
+
+Identifies and deletes orphaned Debian package binaries (`.deb`, `.udeb`, `.ddeb`) in `pool/` that are not referenced by any `Packages` index across all active distribution codenames, components, and architectures under `dists/`.
+
+### Behavior
+- **Reference collection**: Scans every `Packages` (or compressed `.gz` / `.bz2` / `.xz` fallback) index across all discovered distributions and components under `dists/` and builds the complete set of active `Filename` references. Aborts safely on any index read or parse error to prevent deleting referenced files.
+- **Orphan identification**: Scans `pool/` for Debian binary package files (`.deb`, `.udeb`, `.ddeb`), ignoring hidden files/directories (such as `.lock` or `.DS_Store`). Any package file not present in the active reference set is marked as an orphan.
+- **Dry run (`--dry-run`)**: Lists all orphaned files with their sizes and prints the total reclaimable storage size without acquiring locks or deleting files.
+- **Confirmation & distributed locking**: When `-y` / `--yes` is not passed, prints the orphan table to `stderr` and prompts (`[y/N]`) before acquiring locks. Before deleting, acquires `pool/.lock` and `dists/<codename>/.lock` (in sorted order across all active codenames when `--lock` is enabled), re-scans references and `pool/`, deletes orphaned files, and releases all locks automatically.
+
+### Usage
+```bash
+debpub clean [flags]
+debpub gc [flags]
+debpub prune [flags]
+```
+
+### Examples
+```bash
+# Preview orphaned files and total reclaimable storage without deleting
+debpub clean --dir /var/www/repos/apt --dry-run
+
+# Interactively prune orphaned files from an S3 repository
+debpub prune --storage s3 -b my-debian-repo
+
+# Non-interactive garbage collection in CI/CD pipelines
+debpub gc --config debpub.json -y
+```
+
+### Flags Specification
+
+| Flag | Shorthand | Type | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `--dry-run` | | boolean | `false` | Report unreferenced files and total reclaimable bytes without deleting |
+| `--yes` | `-y` | boolean | `false` | Non-interactive confirmation (skip confirmation prompt) |
+| `--config` | | string | | Path to `debpub.json` configuration file |
+| `--verbose` | `-v` | count | `0` | Increase logging verbosity (`-v` debug, `-vv` trace with source locations, `-vvv` include AWS SDK/transport diagnostics) |
+| `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`) |
+| `--dir` | | string | `.` | Local repository root directory (for `file` storage) |
+| `--bucket` | `-b` | string | *(Required for S3)* | S3 bucket name |
+| `--prefix` | | string | `""` | S3 or remote directory path prefix |
+| `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
+| `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs (required for MinIO) |
+| `--s3-legacy-locking` | | boolean | `false` | Use check-then-put locking instead of S3 conditional writes |
+| `--s3-profile` | | string | | AWS profile name for S3 credentials |
+| `--s3-region` | | string | | AWS region for S3 bucket |
+| `--sftp-host` | | string | *(Required for SFTP)* | SFTP server hostname or IP address |
+| `--sftp-port` | | int | `22` | SFTP server port |
+| `--sftp-user` | | string | `$USER` | SFTP username |
+| `--sftp-password` | | string | | SFTP password |
+| `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--lock` | | boolean | `true` | Enable distributed repository locking during deletion |
+| `--lock-timeout` | | duration | `2m` | Max wait time for lock (accepts `2m`, `120s`, or `120`) |
+| `--lock-ttl` | | duration | `3m` | Lock expiration TTL before being marked stale (accepts `3m`, `180s`, or `180`) |
