@@ -150,25 +150,10 @@ func (v *Validator) resolveCodenames(ctx context.Context, codename string) ([]st
 		return []string{codename}, nil
 	}
 
-	entries, err := v.storage.List(ctx, "dists")
+	codenames, err := discoverDistCodenames(ctx, v.storage)
 	if err != nil {
-		return nil, fmt.Errorf("validate: failed listing dists/: %w", err)
+		return nil, fmt.Errorf("validate: %w", err)
 	}
-
-	discovered := make(map[string]bool)
-	for _, item := range entries {
-		clean := strings.TrimPrefix(strings.TrimPrefix(item, "/"), "dists/")
-		parts := strings.Split(clean, "/")
-		if len(parts) >= 2 && parts[0] != "" && !strings.HasPrefix(parts[0], ".") {
-			discovered[parts[0]] = true
-		}
-	}
-
-	codenames := make([]string, 0, len(discovered))
-	for c := range discovered {
-		codenames = append(codenames, c)
-	}
-	slices.Sort(codenames)
 	return codenames, nil
 }
 

@@ -39,6 +39,8 @@ type Locker struct {
 type LockerOptions struct {
 	Backend  storage.StorageBackend
 	Codename string
+	// LockPath optionally overrides the default dists/<Codename>/.lock path.
+	LockPath string
 	Holder   string
 	TTL      time.Duration
 	Timeout  time.Duration
@@ -46,7 +48,7 @@ type LockerOptions struct {
 	Metadata map[string]string
 }
 
-// NewLocker initializes a new Locker for a repository codename.
+// NewLocker initializes a new Locker for a repository codename or explicit lock path.
 func NewLocker(opts LockerOptions) *Locker {
 	holder := opts.Holder
 	if holder == "" {
@@ -62,7 +64,10 @@ func NewLocker(opts LockerOptions) *Locker {
 		timeout = config.DefaultLockTimeout
 	}
 
-	lockPath := path.Join("dists", opts.Codename, ".lock")
+	lockPath := opts.LockPath
+	if lockPath == "" {
+		lockPath = path.Join("dists", opts.Codename, ".lock")
+	}
 
 	return &Locker{
 		backend:     opts.Backend,

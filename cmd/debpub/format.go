@@ -1,4 +1,4 @@
-// Shared stdout formatting helpers for CLI query commands (list, show).
+// Shared stdout formatting helpers for CLI commands (list, show, clean).
 package cmd
 
 import (
@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 
 	"debpub/internal/debian"
+	"debpub/internal/repo"
 )
 
 func writePackageTable(w io.Writer, stanzas []*debian.PackageStanza) error {
@@ -37,6 +38,24 @@ func writePackageTable(w io.Writer, stanzas []*debian.PackageStanza) error {
 		}
 	}
 
+	return tw.Flush()
+}
+
+func writeOrphanTable(w io.Writer, orphans []repo.OrphanFile) error {
+	if len(orphans) == 0 {
+		_, err := fmt.Fprintln(w, "No orphaned files found in pool/.")
+		return err
+	}
+
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	if _, err := fmt.Fprintln(tw, "PATH\tSIZE"); err != nil {
+		return err
+	}
+	for _, orphan := range orphans {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\n", orphan.Path, formatByteSize(orphan.Size)); err != nil {
+			return err
+		}
+	}
 	return tw.Flush()
 }
 
