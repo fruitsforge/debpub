@@ -388,11 +388,11 @@ func (v *Validator) verifySignatures(
 	hasInRelease bool,
 ) {
 	hasSignedFiles := hasInRelease || hasReleaseGPG
-	if !hasSignedFiles && !requireSig {
-		dr.SignatureStatus = SignatureUnsigned
-		return
-	}
-	if !hasSignedFiles && requireSig {
+	if !hasSignedFiles {
+		if !requireSig {
+			dr.SignatureStatus = SignatureUnsigned
+			return
+		}
 		dr.SignatureStatus = SignatureMissing
 		addIssue(ValidationIssue{
 			Kind:    IssueSignatureMissing,
