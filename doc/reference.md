@@ -350,3 +350,72 @@ debpub reindex --dir /var/www/repos/apt -c bookworm --preserve-versions=false
 | `--label` | | string | | Custom repository `Label` header |
 | `--suite` | | string | `--codename` | Custom repository `Suite` header |
 | `--description` | | string | | Custom repository `Description` header |
+
+
+---
+
+## 7. `debpub remove` (aliases: `delete`, `rm`)
+
+Removes one or more versions of a Debian package from the target distribution's `Packages` indices, recompresses affected index variants (`Packages`, `Packages.gz`, `Packages.bz2`, `Packages.xz`), and activates an updated `Release` (and optional `Release.gpg` / `InRelease`) manifest under distributed repository lock.
+
+### Behavior
+- **Target filtering**: Matches `<package-name>` across all discovered architectures in `--codename`/`--component` by default. Narrow the scope with `--version <ver>` and/or `--arch <arch>`.
+- **Confirmation**: When `-y` / `--yes` is not passed, `debpub remove` performs a read-only discovery, prints the matched package table to `stderr`, and prompts for confirmation (`[y/N]`) before acquiring the distributed lock.
+- **Distributed locking**: Acquires `dists/<codename>/.lock` (when `--lock` is enabled) before mutating indices and releases it automatically on completion.
+- **Safe pool purging (`--purge`)**: After updating the target `Packages` indices and `Release`, scans every `Packages` index across all distributions, components, and architectures under `dists/`. Only `.deb` binaries in `pool/` that are no longer referenced anywhere in the repository are deleted; shared binaries are retained.
+
+### Usage
+```bash
+debpub remove [flags] <package-name>
+debpub delete [flags] <package-name>
+debpub rm [flags] <package-name>
+```
+
+### Examples
+```bash
+# Remove a specific version and architecture (prompts for confirmation)
+debpub remove my-app --dir /var/www/repos/apt -c bookworm --version 1.2.3 --arch amd64
+
+# Remove all versions of a package non-interactively and purge unreferenced pool binaries
+debpub remove my-app --storage s3 -b my-debian-repo -c bookworm --purge -y
+
+# Remove using the short alias with GPG re-signing
+debpub rm my-app -c bookworm -m contrib --version 1.0.0 --purge -y --gpg-key "support@example.com"
+```
+
+### Flags Specification
+
+| Flag | Shorthand | Type | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `--version` | | string | `""` | Specific package version to delete (if omitted, removes all versions) |
+| `--arch` | | string | `""` | Specific architecture to remove (defaults to all architectures) |
+| `--purge` | | boolean | `false` | Also remove binary `.deb` file(s) from `pool/` if unreferenced by any other distribution/component |
+| `--yes` | `-y` | boolean | `false` | Non-interactive confirmation (skip confirmation prompt) |
+| `--config` | | string | | Path to `debpub.json` configuration file |
+| `--verbose` | `-v` | count | `0` | Increase logging verbosity (`-v` debug, `-vv` trace with source locations, `-vvv` include AWS SDK/transport diagnostics) |
+| `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`) |
+| `--codename` | `-c` | string | *(Required)* | Debian distribution codename (`stable`, `bookworm`, `jammy`) |
+| `--component` | `-m` | string | `main` | Debian repository component (`main`, `contrib`, `non-free`) |
+| `--dir` | | string | `.` | Local repository root directory (for `file` storage) |
+| `--bucket` | `-b` | string | *(Required for S3)* | S3 bucket name |
+| `--prefix` | | string | `""` | S3 or remote directory path prefix |
+| `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
+| `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs (required for MinIO) |
+| `--s3-legacy-locking` | | boolean | `false` | Use check-then-put locking instead of S3 conditional writes |
+| `--s3-profile` | | string | | AWS profile name for S3 credentials |
+| `--s3-region` | | string | | AWS region for S3 bucket |
+| `--sftp-host` | | string | *(Required for SFTP)* | SFTP server hostname or IP address |
+| `--sftp-port` | | int | `22` | SFTP server port |
+| `--sftp-user` | | string | `$USER` | SFTP username |
+| `--sftp-password` | | string | | SFTP password |
+| `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--lock` | | boolean | `true` | Enable distributed repository locking during removal |
+| `--lock-timeout` | | duration | `2m` | Max wait time for lock (accepts `2m`, `120s`, or `120`) |
+| `--lock-ttl` | | duration | `3m` | Lock expiration TTL before being marked stale (accepts `3m`, `180s`, or `180`) |
+| `--sign` | `-s` | boolean | `false` | Enable GPG signing of `Release` manifest (auto if `--gpg-key` is set) |
+| `--gpg-key` | `-k` | string | | GPG signing key ID, email, or fingerprint |
+| `--gpg-passphrase` | | string | | GPG key passphrase |
+| `--origin` | | string | | Custom repository `Origin` header |
+| `--label` | | string | | Custom repository `Label` header |
+| `--suite` | | string | `--codename` | Custom repository `Suite` header |
+| `--description` | | string | | Custom repository `Description` header |

@@ -30,6 +30,7 @@ Managing Debian repositories in modern CI/CD pipelines (such as **GitHub Actions
 - 🔄 **Pool-Based Index Regeneration (`debpub reindex`)**: Rebuild `Packages*` (`.gz`, `.bz2`, `.xz`) and signed `Release`/`InRelease` manifests from scratch by scanning `.deb`/`.udeb`/`.ddeb` binaries in `pool/`, with `--all-components`, `--preserve-versions`, `--dry-run`, and distributed locking.
 - ⬇️ **Raw Package & Repository Downloads (`debpub download`)**: Pull `.deb`/`.udeb`/`.ddeb` packages or full repository cold backups (`--all`) concurrently from S3, SFTP, or disk—with regex filtering (`--include`/`--exclude`), flat export (`--flatten`), and optional checksum verification (`--verify`).
 - ⬆️ **Bulk Upload & Repair Sync (`debpub upload`)**: Concurrently upload `.deb` packages or raw directory trees (`--raw`) to S3, SFTP, or disk with overwrite protection (`--overwrite`), simulation (`--dry-run`), and optional locked reindexing (`--no-reindex`).
+- 🗑️ **Safe Package Removal & Pool Purging (`debpub remove`)**: Remove specific versions or architectures (or all versions) from a distribution index under distributed lock, with interactive confirmation (`-y`/`--yes`) and cross-distribution reference-checked `--purge` cleanup of unreferenced `pool/` binaries.
 - ⚡ **Zero Runtime Dependencies**: A single self-contained static binary (< 20 MB). Runs cleanly in `scratch`, `alpine`, or minimal CI containers without external runtimes.
 
 ---
@@ -101,7 +102,7 @@ For complete configuration options, advanced recipes, and command references:
 - ⚙️ **[Configuration Specification](doc/configuration.md)**  
   Annotated `debpub.json` schema, layered configuration precedence (CLI flags > Config file > Environment variables > Built-in defaults), and smart auto-detection rules.
 - 📋 **[Command & Flag Reference](doc/reference.md)**  
-  Full flag tables for `debpub publish`, `debpub serve`, `debpub validate`, `debpub download`, `debpub upload`, and `debpub reindex`, along with REST API endpoint specifications.
+  Full flag tables for `debpub publish`, `debpub remove`, `debpub serve`, `debpub validate`, `debpub download`, `debpub upload`, and `debpub reindex`, along with REST API endpoint specifications.
 - 🛠️ **[Developer & Contributor Guide](DEVELOPMENT.md)**  
   Building from source, running tests with race detector (`-race`), and using the Docker Compose test harness (MinIO + SFTP).
 

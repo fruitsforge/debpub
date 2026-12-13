@@ -405,3 +405,56 @@ func TestIndexFind(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexFindAll(t *testing.T) {
+	idx := NewIndex()
+	stanzas := []*PackageStanza{
+		{
+			Package:      "my-app",
+			Version:      "1.0.0",
+			Architecture: "amd64",
+			Filename:     "pool/main/m/my-app/my-app_1.0.0_amd64.deb",
+		},
+		{
+			Package:      "my-app",
+			Version:      "2.0.0",
+			Architecture: "amd64",
+			Filename:     "pool/main/m/my-app/my-app_2.0.0_amd64.deb",
+		},
+		{
+			Package:      "other-app",
+			Version:      "1.0.0",
+			Architecture: "amd64",
+			Filename:     "pool/main/o/other-app/other-app_1.0.0_amd64.deb",
+		},
+	}
+	for _, s := range stanzas {
+		idx.AddOrUpdate(s, true)
+	}
+
+	tests := []struct {
+		name         string
+		pkgName      string
+		version      string
+		wantVersions []string
+	}{
+		{name: "all versions of package", pkgName: "my-app", version: "", wantVersions: []string{"1.0.0", "2.0.0"}},
+		{name: "specific version of package", pkgName: "my-app", version: "1.0.0", wantVersions: []string{"1.0.0"}},
+		{name: "missing version returns empty", pkgName: "my-app", version: "9.9.9", wantVersions: nil},
+		{name: "missing package returns empty", pkgName: "no-such-pkg", version: "", wantVersions: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := idx.FindAll(tt.pkgName, tt.version)
+			if len(got) != len(tt.wantVersions) {
+				t.Fatalf("FindAll(%q, %q) returned %d stanzas, want %d", tt.pkgName, tt.version, len(got), len(tt.wantVersions))
+			}
+			for i, wantVer := range tt.wantVersions {
+				if got[i].Version != wantVer {
+					t.Errorf("FindAll(%q, %q)[%d].Version = %q, want %q", tt.pkgName, tt.version, i, got[i].Version, wantVer)
+				}
+			}
+		})
+	}
+}
