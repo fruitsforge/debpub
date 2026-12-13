@@ -34,6 +34,11 @@ This guide provides practical examples, common usage patterns, and advanced reci
   - [Repairing Corrupted Packages (`--overwrite`)](#repairing-corrupted-packages---overwrite)
   - [Previewing Changes (`--dry-run`)](#previewing-changes---dry-run)
   - [Raw Directory Mirroring & Sync Without Reindexing (`--raw`, `--no-reindex`)](#raw-directory-mirroring--sync-without-reindexing---raw---no-reindex)
+- [9. Rebuilding Repository Indices from Pool (`debpub reindex`)](#9-rebuilding-repository-indices-from-pool-debpub-reindex)
+  - [Reindexing a Single Component](#reindexing-a-single-component)
+  - [Reindexing All Components with GPG Signing (`--all-components`)](#reindexing-all-components-with-gpg-signing---all-components)
+  - [Previewing Generated Indices (`--dry-run`)](#previewing-generated-indices---dry-run)
+  - [Disaster Recovery Workflow (`reindex` + `validate`)](#disaster-recovery-workflow-reindex--validate)
 
 ---
 
@@ -358,3 +363,59 @@ debpub upload \
 
 > [!TIP]
 > When `--no-reindex` is passed, `--codename` is not required and no distributed lock or `dists/` metadata writes occur. Omit `--no-reindex` with `--raw` to mirror the directory tree and index any uploaded `.deb` files under their raw remote paths.
+
+---
+
+## 9. Rebuilding Repository Indices from Pool (`debpub reindex`)
+
+Use `debpub reindex` to regenerate `Packages`, `Packages.gz`, `Packages.bz2`, `Packages.xz`, and `Release` (plus `Release.gpg` and `InRelease` when signing is enabled) directly from the `.deb`, `.udeb`, and `.ddeb` packages stored in `pool/`.
+
+### Reindexing a Single Component
+
+Rebuild only the `main` component while preserving any untouched components (such as `contrib` or `non-free`) in `dists/bookworm/Release`:
+
+```bash
+debpub reindex \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --codename bookworm \
+  --component main
+```
+
+### Reindexing All Components with GPG Signing (`--all-components`)
+
+Scan every component under `pool/` and regenerate a fresh, dual-signed `Release` manifest:
+
+```bash
+debpub reindex \
+  --storage s3 \
+  --bucket my-debian-repo \
+  --codename bookworm \
+  --all-components \
+  --sign \
+  --gpg-key "support@example.com"
+```
+
+### Previewing Generated Indices (`--dry-run`)
+
+Inspect the exact `Packages` and `Release` output that would be produced without acquiring a distributed lock or writing any files to storage:
+
+```bash
+debpub reindex \
+  --dir /var/www/repos/apt \
+  --codename bookworm \
+  --all-components \
+  --dry-run
+```
+
+### Disaster Recovery Workflow (`reindex` + `validate`)
+
+If `dists/` metadata is accidentally deleted or corrupted, or after bulk-staging raw `.deb` binaries with `debpub upload --no-reindex`, rebuild and verify integrity end-to-end:
+
+```bash
+# 1. Regenerate indices from pool/ (pass --preserve-versions=false to keep only latest versions)
+debpub reindex --storage s3 -b my-debian-repo -c bookworm --all-components --gpg-key "support@example.com"
+
+# 2. Verify all Release checksums, GPG signatures, and pool/ package hashes
+debpub validate --storage s3 -b my-debian-repo -c bookworm --deep --verify-signature --keyring pubkey.asc
+```

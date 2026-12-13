@@ -281,3 +281,72 @@ debpub upload --dir /var/www/repos/apt -c bookworm --json ./dist/
 | `--label` | | string | | Custom repository `Label` header |
 | `--suite` | | string | `--codename` | Custom repository `Suite` header |
 | `--description` | | string | | Custom repository `Description` header |
+
+---
+
+## 6. `debpub reindex`
+
+Rebuilds Debian repository metadata (`Packages`, `Packages.gz`, `Packages.bz2`, `Packages.xz`, `Release`, and optional GPG-signed `Release.gpg` / `InRelease`) from scratch by scanning all `.deb`, `.udeb`, and `.ddeb` binary packages present in `pool/`.
+
+### Behavior
+- **Pool discovery**: Scans `pool/<component>/` by default (or all components under `pool/` when `--all-components` is set), streaming each binary package to parse control metadata and compute `Size`, `MD5sum`, `SHA1`, `SHA256`, and `SHA512`.
+- **Version selection**: Applies `--preserve-versions` (`true` keeps all versions per architecture; `false` retains only the highest Debian version per package and architecture according to `deb-version(7)`).
+- **Component scope**: In single-component mode (`--all-components=false`), untouched components already present under `dists/<codename>/` are preserved in the regenerated `Release` manifest, while stale architectures within the reindexed component are dropped. With `--all-components`, `Release` is rebuilt strictly from `pool/`.
+- **Empty pool protection**: Returns an error if no `.deb`, `.udeb`, or `.ddeb` files are found under the scanned `pool/` prefix(es), preventing accidental overwrites with empty indices.
+- **Locking & dry-run**: Acquires the distributed repository lock (when `--lock` is enabled) before uploading indices and `Release`. When `--dry-run` is set, no lock is acquired and nothing is uploaded; generated `Packages` and `Release` contents are printed to `stdout`.
+
+### Usage
+```bash
+debpub reindex [flags]
+```
+
+### Examples
+```bash
+# Rebuild main component indices from pool/main/ for a local repository
+debpub reindex --dir /var/www/repos/apt -c bookworm
+
+# Rebuild all components found in pool/ on S3 with GPG signing
+debpub reindex --storage s3 -b my-debian-repo -c bookworm --all-components --sign -k "support@example.com"
+
+# Preview generated Packages and Release content without acquiring locks or uploading
+debpub reindex --dir /var/www/repos/apt -c bookworm --dry-run
+
+# Rebuild keeping only the latest version of each package per architecture
+debpub reindex --dir /var/www/repos/apt -c bookworm --preserve-versions=false
+```
+
+### Flags Specification
+
+| Flag | Shorthand | Type | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `--all-components` | | boolean | `false` | Reindex all components found in `pool/` instead of just `-m <component>` |
+| `--dry-run` | | boolean | `false` | Output generated `Packages` and `Release` content to `stdout` without acquiring locks or uploading |
+| `--config` | | string | | Path to `debpub.json` configuration file |
+| `--verbose` | `-v` | count | `0` | Increase logging verbosity (`-v` debug, `-vv` trace with source locations, `-vvv` SDK/transport diagnostics) |
+| `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`) |
+| `--codename` | `-c` | string | *(Required)* | Debian distribution codename (`stable`, `bookworm`, `jammy`) |
+| `--component` | `-m` | string | `main` | Debian repository component to reindex (`main`, `contrib`, `non-free`; ignored when `--all-components` is set) |
+| `--dir` | | string | `.` | Local repository root directory (for `file` storage) |
+| `--bucket` | `-b` | string | *(Required for S3)* | S3 bucket name |
+| `--prefix` | | string | `""` | S3 or remote directory path prefix |
+| `--s3-endpoint` | | string | | Custom S3 endpoint URL (MinIO, Ceph, R2) |
+| `--s3-force-path-style` | | boolean | `false` | Use path-style S3 URLs (required for MinIO) |
+| `--s3-legacy-locking` | | boolean | `false` | Use check-then-put locking instead of S3 conditional writes |
+| `--s3-profile` | | string | | AWS profile name for S3 credentials |
+| `--s3-region` | | string | | AWS region for S3 bucket |
+| `--sftp-host` | | string | *(Required for SFTP)* | SFTP server hostname or IP address |
+| `--sftp-port` | | int | `22` | SFTP server port |
+| `--sftp-user` | | string | `$USER` | SFTP username |
+| `--sftp-password` | | string | | SFTP password |
+| `--sftp-key` | | string | | SFTP SSH private key file path |
+| `--preserve-versions` | | boolean | `true` | Keep older package versions in index rather than keeping only the latest per architecture |
+| `--lock` | | boolean | `true` | Enable distributed repository locking during index and manifest updates |
+| `--lock-timeout` | | duration | `2m` | Max wait time for lock (accepts `2m`, `120s`, or `120`) |
+| `--lock-ttl` | | duration | `3m` | Lock expiration TTL before being marked stale (accepts `3m`, `180s`, or `180`) |
+| `--sign` | `-s` | boolean | `false` | Enable GPG signing of `Release` manifest (auto if `--gpg-key` is set) |
+| `--gpg-key` | `-k` | string | | GPG signing key ID, email, or fingerprint |
+| `--gpg-passphrase` | | string | | GPG key passphrase |
+| `--origin` | | string | | Custom repository `Origin` header |
+| `--label` | | string | | Custom repository `Label` header |
+| `--suite` | | string | `--codename` | Custom repository `Suite` header |
+| `--description` | | string | | Custom repository `Description` header |
