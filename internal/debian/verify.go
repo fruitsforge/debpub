@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // SignatureVerifier verifies OpenPGP signatures on Debian Release manifests.
@@ -55,6 +56,10 @@ func (v *GPGVerifier) VerifyDetached(ctx context.Context, data, signature []byte
 
 // VerifyClear verifies an inline clearsigned InRelease manifest.
 func (v *GPGVerifier) VerifyClear(ctx context.Context, inRelease []byte) error {
+	if _, err := ExtractClearsignedBody(inRelease); err != nil {
+		return fmt.Errorf("gpg verify InRelease: invalid clearsign envelope: %w", err)
+	}
+
 	workDir, err := os.MkdirTemp("", "debpub-gpg-verify-*")
 	if err != nil {
 		return fmt.Errorf("gpg verify temp dir: %w", err)
@@ -80,6 +85,11 @@ func (v *GPGVerifier) runVerify(ctx context.Context, workDir string, targetArgs 
 		if err := os.MkdirAll(homeDir, 0700); err != nil {
 			return fmt.Errorf("gpg verify create homedir: %w", err)
 		}
+		defer func() {
+			killCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = exec.CommandContext(killCtx, "gpgconf", "--homedir", homeDir, "--kill", "all").Run()
+		}()
 		baseArgs = append(baseArgs, "--homedir", homeDir)
 
 		// Import the keyring into an isolated temporary homedir so both ASCII-armored (.asc)

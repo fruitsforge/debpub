@@ -158,6 +158,7 @@ if /usr/local/bin/debpub publish \
     --sftp-port "${SFTP_PORT}" \
     --sftp-user "${SFTP_USER}" \
     --sftp-password "${SFTP_PASSWORD}" \
+    --sftp-insecure-ignore-host-key \
     --prefix "/home/testuser/debian/cli-repo" \
     -c bookworm \
     -m main \

@@ -31,11 +31,6 @@ func ParseParagraphs(r io.Reader) ([]*Paragraph, error) {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
 
-		// Ignore comment lines
-		if strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-
 		// Blank line indicates paragraph boundary
 		if trimmed == "" {
 			flushField()
@@ -46,20 +41,20 @@ func ParseParagraphs(r io.Reader) ([]*Paragraph, error) {
 			continue
 		}
 
-		// Check for continuation line (starts with space or tab)
+		// Continuation line (must be checked before '#' comments)
 		if line[0] == ' ' || line[0] == '\t' {
 			if currentKey != "" {
-				contLine := strings.TrimPrefix(line, " ")
-				contLine = strings.TrimPrefix(contLine, "\t")
-				if contLine == "." {
-					currentValue.WriteString("\n")
-				} else {
-					if currentValue.Len() > 0 && !strings.HasSuffix(currentValue.String(), "\n") {
-						currentValue.WriteString("\n")
-					}
+				contLine := line[1:]
+				currentValue.WriteByte('\n')
+				if contLine != "." {
 					currentValue.WriteString(contLine)
 				}
 			}
+			continue
+		}
+
+		// Ignore column-0 comment lines only (deb-control(5))
+		if line[0] == '#' {
 			continue
 		}
 
@@ -118,17 +113,17 @@ func ParagraphToStanza(p *Paragraph) *PackageStanza {
 		s.InstalledSize = sz
 	}
 
-	standardKeys := map[string]bool{
-		"Package": true, "Version": true, "Architecture": true, "Maintainer": true,
-		"Installed-Size": true, "Section": true, "Priority": true, "Essential": true,
-		"Depends": true, "Pre-Depends": true, "Recommends": true, "Suggests": true,
-		"Conflicts": true, "Breaks": true, "Replaces": true, "Provides": true,
-		"Description": true, "Homepage": true, "Filename": true, "Size": true,
-		"SHA256": true, "SHA512": true, "SHA1": true, "MD5sum": true,
+	standardKeysLower := map[string]bool{
+		"package": true, "version": true, "architecture": true, "maintainer": true,
+		"installed-size": true, "section": true, "priority": true, "essential": true,
+		"depends": true, "pre-depends": true, "recommends": true, "suggests": true,
+		"conflicts": true, "breaks": true, "replaces": true, "provides": true,
+		"description": true, "homepage": true, "filename": true, "size": true,
+		"sha256": true, "sha512": true, "sha1": true, "md5sum": true,
 	}
 
 	for _, k := range p.Order {
-		if !standardKeys[k] {
+		if !standardKeysLower[strings.ToLower(k)] {
 			s.CustomFields[k] = p.Get(k)
 		}
 	}

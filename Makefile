@@ -27,7 +27,7 @@ lint:
 
 build:
 	@mkdir -p $(BIN_DIR)
-	go build -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/$(BINARY_NAME) .
+	go build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/$(BINARY_NAME) .
 
 test:
 	go test -v -race ./...
@@ -40,8 +40,10 @@ docker-build:
 		-t $(BINARY_NAME):latest .
 
 docker-test:
-	docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from test-runner
-	docker compose -f docker-compose.test.yml down -v
+	@status=0; \
+	docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from test-runner || status=$$?; \
+	docker compose -f docker-compose.test.yml down -v; \
+	exit $$status
 
 clean:
 	rm -rf $(BIN_DIR)

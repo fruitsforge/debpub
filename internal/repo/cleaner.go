@@ -5,19 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 
 	"debpub/internal/config"
-	"debpub/internal/lock"
 	"debpub/internal/logging"
 	"debpub/internal/storage"
 )
 
-const poolLockPath = "pool/.lock"
-
 // CleanOptions controls pool garbage collection execution mode.
 type CleanOptions struct {
 	DryRun bool
+	// AllowedPaths optionally restricts deletion to an operator-confirmed set of pool paths.
+	AllowedPaths []string
 }
 
 // OrphanFile describes an unreferenced Debian binary file found in pool/.
@@ -88,17 +86,34 @@ func (c *Cleaner) Clean(ctx context.Context, opts CleanOptions) (*CleanResult, e
 		return res, nil
 	}
 
-	if c.cfg.LockEnabled {
-		releaseLocks, err := c.acquireCleanLocks(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("clean: %w", err)
-		}
-		defer releaseLocks()
+	lockCtx, releaseLocks, err := acquirePoolAndAllDistLocks(ctx, c.cfg, c.storage, "debpub clean")
+	if err != nil {
+		return nil, fmt.Errorf("clean: %w", err)
 	}
+	defer releaseLocks()
+	ctx = lockCtx
 
 	res, err := c.scanOrphans(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("clean: %w", err)
+	}
+
+	var allowedSet map[string]bool
+	if opts.AllowedPaths != nil {
+		allowedSet = make(map[string]bool, len(opts.AllowedPaths))
+		for _, p := range opts.AllowedPaths {
+			allowedSet[p] = true
+		}
+		filtered := make([]OrphanFile, 0, len(res.Orphans))
+		var filteredBytes int64
+		for _, o := range res.Orphans {
+			if allowedSet[o.Path] {
+				filtered = append(filtered, o)
+				filteredBytes += o.Size
+			}
+		}
+		res.Orphans = filtered
+		res.TotalBytes = filteredBytes
 	}
 
 	deleted := make([]OrphanFile, 0, len(res.Orphans))
@@ -178,53 +193,4 @@ func (c *Cleaner) scanOrphans(ctx context.Context) (*CleanResult, error) {
 		ReferencedCount:  len(referenced),
 		PoolFilesScanned: len(poolFiles),
 	}, nil
-}
-
-// acquireCleanLocks acquires distributed locks in a deterministic deadlock-free order:
-// first pool/.lock, then dists/<codename>/.lock for every discovered active codename sorted alphabetically.
-func (c *Cleaner) acquireCleanLocks(ctx context.Context) (func(), error) {
-	codenames, err := discoverDistCodenames(ctx, c.storage)
-	if err != nil {
-		return nil, fmt.Errorf("failed discovering codenames for locking: %w", err)
-	}
-
-	slog.DebugContext(ctx, "Acquiring clean locks", "codenames", codenames, "lockCount", len(codenames)+1)
-
-	acquired := make([]*lock.Locker, 0, len(codenames)+1)
-	releaseAll := func() {
-		for _, l := range slices.Backward(acquired) {
-			_ = l.Release(context.Background())
-		}
-	}
-
-	poolLocker := lock.NewLocker(lock.LockerOptions{
-		Backend:  c.storage,
-		LockPath: poolLockPath,
-		Timeout:  c.cfg.LockTimeout,
-		TTL:      c.cfg.LockTTL,
-		Reason:   "debpub clean",
-		Metadata: c.cfg.ExtraMetadata,
-	})
-	if err := poolLocker.Acquire(ctx); err != nil {
-		return nil, fmt.Errorf("failed acquiring pool lock: %w", err)
-	}
-	acquired = append(acquired, poolLocker)
-
-	for _, codename := range codenames {
-		locker := lock.NewLocker(lock.LockerOptions{
-			Backend:  c.storage,
-			Codename: codename,
-			Timeout:  c.cfg.LockTimeout,
-			TTL:      c.cfg.LockTTL,
-			Reason:   "debpub clean",
-			Metadata: c.cfg.ExtraMetadata,
-		})
-		if err := locker.Acquire(ctx); err != nil {
-			releaseAll()
-			return nil, fmt.Errorf("failed acquiring lock for %s: %w", codename, err)
-		}
-		acquired = append(acquired, locker)
-	}
-
-	return releaseAll, nil
 }

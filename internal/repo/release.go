@@ -6,6 +6,7 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -16,9 +17,19 @@ import (
 	"debpub/internal/storage"
 )
 
-// finalizeReleaseManifest preserves untouched existing indices under dists/<codename>,
-// merges architectures and components, and publishes (and optionally GPG-signs) the Release manifest.
-func finalizeReleaseManifest(
+// preparedRelease holds serialized Release bytes and pre-computed GPG signatures
+// ready to be committed after Packages* index variants are uploaded.
+type preparedRelease struct {
+	releaseData   []byte
+	sigData       []byte
+	inReleaseData []byte
+	sign          bool
+}
+
+// prepareReleaseManifest preserves untouched existing indices under dists/<codename>,
+// merges architectures and components, generates Release bytes, and pre-computes any
+// required GPG signatures in memory before live storage is mutated.
+func prepareReleaseManifest(
 	ctx context.Context,
 	cfg *config.Config,
 	backend storage.StorageBackend,
@@ -28,10 +39,10 @@ func finalizeReleaseManifest(
 	updatedChecksums []debian.IndexChecksum,
 	touchedArchs []string,
 	touchedComponents []string,
-) error {
+) (*preparedRelease, error) {
 	existingChecksums, existingArchs, existingComps, err := collectExistingDistIndices(ctx, backend, codename, updatedRelPaths)
 	if err != nil {
-		return fmt.Errorf("failed scanning existing dist indices: %w", err)
+		return nil, fmt.Errorf("failed scanning existing dist indices: %w", err)
 	}
 
 	allChecksums := make([]debian.IndexChecksum, 0, len(updatedChecksums)+len(existingChecksums))
@@ -58,7 +69,7 @@ func finalizeReleaseManifest(
 	}
 
 	manifest := buildReleaseManifest(cfg, codename, allArchs, allComponents, allChecksums)
-	return publishReleaseManifest(ctx, backend, signer, cfg.Sign, codename, manifest)
+	return prepareReleasePayload(ctx, signer, cfg.Sign, manifest)
 }
 
 func buildReleaseManifest(cfg *config.Config, codename string, archs, comps []string, indices []debian.IndexChecksum) *debian.ReleaseManifest {
@@ -78,35 +89,67 @@ func buildReleaseManifest(cfg *config.Config, codename string, archs, comps []st
 	}
 }
 
-func publishReleaseManifest(ctx context.Context, backend storage.StorageBackend, signer debian.Signer, sign bool, codename string, manifest *debian.ReleaseManifest) error {
-	releaseData := debian.GenerateRelease(manifest)
-	releasePath := path.Join("dists", codename, "Release")
+func prepareReleasePayload(ctx context.Context, signer debian.Signer, sign bool, manifest *debian.ReleaseManifest) (*preparedRelease, error) {
+	if sign && signer == nil {
+		return nil, errors.New("phase 3: release signing enabled but GPG signer is nil")
+	}
 
-	slog.Info("Phase 3: Publishing Release manifest", "path", releasePath)
-	if err := backend.PutBytes(ctx, releasePath, releaseData, "text/plain"); err != nil {
+	releaseData := debian.GenerateRelease(manifest)
+	var sigData, inReleaseData []byte
+	if sign {
+		slog.InfoContext(ctx, "Phase 3: Signing Release manifest with GPG")
+		var err error
+		sigData, err = signer.SignDetached(ctx, releaseData)
+		if err != nil {
+			return nil, fmt.Errorf("failed creating detached Release.gpg signature: %w", err)
+		}
+		inReleaseData, err = signer.SignClear(ctx, releaseData)
+		if err != nil {
+			return nil, fmt.Errorf("failed creating inline InRelease signature: %w", err)
+		}
+	}
+
+	return &preparedRelease{
+		releaseData:   releaseData,
+		sigData:       sigData,
+		inReleaseData: inReleaseData,
+		sign:          sign,
+	}, nil
+}
+
+func commitPreparedRelease(ctx context.Context, backend storage.StorageBackend, codename string, prep *preparedRelease) error {
+	releasePath := path.Join("dists", codename, "Release")
+	slog.InfoContext(ctx, "Phase 3: Publishing Release manifest", "path", releasePath)
+	if err := backend.PutBytes(ctx, releasePath, prep.releaseData, "text/plain"); err != nil {
 		return fmt.Errorf("phase 3: failed uploading Release: %w", err)
 	}
 
-	if signer != nil && sign {
-		slog.Info("Phase 3: Signing Release manifest with GPG")
-
-		sigData, err := signer.SignDetached(ctx, releaseData)
-		if err != nil {
-			return fmt.Errorf("failed creating detached Release.gpg signature: %w", err)
-		}
+	if prep.sign {
 		gpgPath := path.Join("dists", codename, "Release.gpg")
-		if err := backend.PutBytes(ctx, gpgPath, sigData, "application/pgp-signature"); err != nil {
+		if err := backend.PutBytes(ctx, gpgPath, prep.sigData, "application/pgp-signature"); err != nil {
 			return fmt.Errorf("failed uploading Release.gpg: %w", err)
 		}
-
-		inReleaseData, err := signer.SignClear(ctx, releaseData)
-		if err != nil {
-			return fmt.Errorf("failed creating inline InRelease signature: %w", err)
-		}
 		inReleasePath := path.Join("dists", codename, "InRelease")
-		if err := backend.PutBytes(ctx, inReleasePath, inReleaseData, "text/plain"); err != nil {
+		if err := backend.PutBytes(ctx, inReleasePath, prep.inReleaseData, "text/plain"); err != nil {
 			return fmt.Errorf("failed uploading InRelease: %w", err)
+		}
+		return nil
+	}
+
+	// Clean up any stale signature files when publishing unsigned Release.
+	for _, stale := range []string{"Release.gpg", "InRelease"} {
+		stalePath := path.Join("dists", codename, stale)
+		if err := backend.Delete(ctx, stalePath); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return fmt.Errorf("phase 3: failed removing stale %s: %w", stalePath, err)
 		}
 	}
 	return nil
+}
+
+func publishReleaseManifest(ctx context.Context, backend storage.StorageBackend, signer debian.Signer, sign bool, codename string, manifest *debian.ReleaseManifest) error {
+	prep, err := prepareReleasePayload(ctx, signer, sign, manifest)
+	if err != nil {
+		return err
+	}
+	return commitPreparedRelease(ctx, backend, codename, prep)
 }

@@ -126,38 +126,25 @@ func discoverComponentArchs(ctx context.Context, backend storage.StorageBackend,
 		return nil, err
 	}
 
+	prefixSlash := prefix + "/"
 	seen := make(map[string]bool)
 	var archs []string
 	for _, item := range entries {
-		if path.Base(item) != "Packages" {
+		rel, ok := strings.CutPrefix(strings.TrimPrefix(item, "/"), prefixSlash)
+		if !ok {
 			continue
 		}
-		for part := range strings.SplitSeq(item, "/") {
-			if arch, ok := strings.CutPrefix(part, "binary-"); ok {
-				if arch != "" && !seen[arch] {
-					seen[arch] = true
-					archs = append(archs, arch)
-				}
-				break
-			}
+		parts := strings.Split(rel, "/")
+		if len(parts) != 2 || !isPackagesVariant(parts[1]) {
+			continue
+		}
+		if arch, ok := strings.CutPrefix(parts[0], "binary-"); ok && arch != "" && !seen[arch] {
+			seen[arch] = true
+			archs = append(archs, arch)
 		}
 	}
 	slices.Sort(archs)
 	return archs, nil
-}
-
-func readPackagesIndex(ctx context.Context, backend storage.StorageBackend, indexPath string) (*debian.Index, error) {
-	rc, err := backend.Get(ctx, indexPath)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rc.Close() }()
-
-	data, err := io.ReadAll(rc)
-	if err != nil {
-		return nil, err
-	}
-	return debian.ParseIndex(data)
 }
 
 func readBestPackagesIndex(ctx context.Context, backend storage.StorageBackend, codename, component, arch string) (*debian.Index, error) {
@@ -244,27 +231,29 @@ func compressIndex(codename, component, arch string, idx *debian.Index) ([]byte,
 	return rawIndex, outputs, checksums, nil
 }
 
+func indexVariantContentType(ext string) string {
+	switch ext {
+	case ".gz":
+		return "application/gzip"
+	case ".bz2":
+		return "application/x-bzip2"
+	case ".xz":
+		return "application/x-xz"
+	default:
+		return "text/plain"
+	}
+}
+
 func uploadIndexOutputs(ctx context.Context, backend storage.StorageBackend, codename, component, arch string, outputs []compress.Output) error {
 	baseDir := path.Join("dists", codename, component, "binary-"+arch)
 	for _, out := range outputs {
 		variantStoragePath := baseDir + "/Packages" + out.Ext
 		slog.InfoContext(ctx, "Phase 2: Uploading index variant", "path", variantStoragePath, "size", out.Size)
-		if err := backend.PutBytes(ctx, variantStoragePath, out.Data, "text/plain"); err != nil {
+		if err := backend.PutBytes(ctx, variantStoragePath, out.Data, indexVariantContentType(out.Ext)); err != nil {
 			return fmt.Errorf("failed uploading index variant %s: %w", variantStoragePath, err)
 		}
 	}
 	return nil
-}
-
-func uploadCompressedIndex(ctx context.Context, backend storage.StorageBackend, codename, component, arch string, idx *debian.Index) ([]debian.IndexChecksum, error) {
-	_, outputs, checksums, err := compressIndex(codename, component, arch, idx)
-	if err != nil {
-		return nil, err
-	}
-	if err := uploadIndexOutputs(ctx, backend, codename, component, arch, outputs); err != nil {
-		return nil, err
-	}
-	return checksums, nil
 }
 
 func collectExistingDistIndices(ctx context.Context, backend storage.StorageBackend, codename string, skipRelPaths map[string]bool) ([]debian.IndexChecksum, []string, []string, error) {
@@ -387,24 +376,28 @@ func updateIndicesAndRelease(
 	}
 	slices.Sort(sortedArchs)
 
+	type stagedArch struct {
+		arch      string
+		outputs   []compress.Output
+		checksums []debian.IndexChecksum
+	}
+
+	staged := make([]stagedArch, 0, len(sortedArchs))
 	updatedRelPaths := make(map[string]bool)
 	var allIndexChecksums []debian.IndexChecksum
 	allArchs := make([]string, 0, len(sortedArchs))
 	allComponents := []string{component}
 
+	// Stage: read, merge, and compress all architectures in memory before mutating storage.
 	for _, arch := range sortedArchs {
 		allArchs = append(allArchs, arch)
-		indexPath := path.Join("dists", cfg.Codename, component, "binary-"+arch, "Packages")
-
-		index, err := readPackagesIndex(ctx, backend, indexPath)
+		index, err := readBestPackagesIndex(ctx, backend, cfg.Codename, component, arch)
 		if err != nil {
 			if !errors.Is(err, storage.ErrNotFound) {
-				return fmt.Errorf("phase 2: error reading existing index %s: %w", indexPath, err)
+				return fmt.Errorf("phase 2: error reading existing index for %s/%s/%s: %w", cfg.Codename, component, arch, err)
 			}
-			slog.DebugContext(ctx, "No existing Packages index found; initializing new index", "path", indexPath, "arch", arch)
+			slog.DebugContext(ctx, "No existing Packages index found; initializing new index", "codename", cfg.Codename, "component", component, "arch", arch)
 			index = debian.NewIndex()
-		} else {
-			slog.DebugContext(ctx, "Loaded existing Packages index", "path", indexPath, "arch", arch, "existingPackages", len(index.Packages))
 		}
 
 		for _, s := range archGroups[arch] {
@@ -417,16 +410,30 @@ func updateIndicesAndRelease(
 			index.AddOrUpdate(s, cfg.PreserveVersions)
 		}
 
-		checksums, err := uploadCompressedIndex(ctx, backend, cfg.Codename, component, arch, index)
+		_, outputs, checksums, err := compressIndex(cfg.Codename, component, arch, index)
 		if err != nil {
 			return fmt.Errorf("phase 2: %w", err)
 		}
+		staged = append(staged, stagedArch{arch: arch, outputs: outputs, checksums: checksums})
 		for _, cs := range checksums {
 			updatedRelPaths[cs.Path] = true
 			allIndexChecksums = append(allIndexChecksums, cs)
 		}
 	}
 
-	// Preserve any pre-existing untouched indices under dists/<codename> and activate Release manifest.
-	return finalizeReleaseManifest(ctx, cfg, backend, signer, cfg.Codename, updatedRelPaths, allIndexChecksums, allArchs, allComponents)
+	// Prepare Release manifest and GPG signatures before mutating any live Packages* files.
+	prepRelease, err := prepareReleaseManifest(ctx, cfg, backend, signer, cfg.Codename, updatedRelPaths, allIndexChecksums, allArchs, allComponents)
+	if err != nil {
+		return err
+	}
+
+	// Upload all staged index variants.
+	for _, s := range staged {
+		if err := uploadIndexOutputs(ctx, backend, cfg.Codename, component, s.arch, s.outputs); err != nil {
+			return fmt.Errorf("phase 2: %w", err)
+		}
+	}
+
+	// Activate prepared Release manifest and signatures.
+	return commitPreparedRelease(ctx, backend, cfg.Codename, prepRelease)
 }

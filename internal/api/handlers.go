@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -28,14 +30,26 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) registerRoutes() {
-	// Web UI
+	// Web UI & embedded static assets
 	s.mux.HandleFunc("GET /", s.handleIndexHTML)
+	s.mux.HandleFunc("GET /assets/app.css", s.handleAppCSS)
+	s.mux.HandleFunc("GET /assets/vue.global.prod.js", s.handleVueJS)
 
 	// API endpoints
 	s.mux.HandleFunc("GET /api/info", s.handleGetInfo)
 	s.mux.HandleFunc("GET /api/packages", s.handleListPackages)
 	s.mux.HandleFunc("GET /api/packages/{name}", s.handleGetPackage)
 	s.mux.HandleFunc("POST /api/fetch", s.handleFetch)
+}
+
+func validateRepoSegment(name string) error {
+	if name == "" {
+		return nil
+	}
+	if name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+		return fmt.Errorf("invalid repository path segment %q", name)
+	}
+	return nil
 }
 
 func (s *Server) handleGetInfo(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +94,15 @@ func (s *Server) handleFetch(w http.ResponseWriter, r *http.Request) {
 	codename := r.URL.Query().Get("codename")
 	component := r.URL.Query().Get("component")
 
+	if err := validateRepoSegment(codename); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateRepoSegment(component); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	if err := s.manager.SyncIndexes(r.Context(), codename, component); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -108,6 +131,20 @@ func (s *Server) handleIndexHTML(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(IndexHTML))
+}
+
+func (s *Server) handleAppCSS(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(AppCSS)
+}
+
+func (s *Server) handleVueJS(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(VueJS)
 }
 
 func writeJSON(w http.ResponseWriter, statusCode int, data any) {

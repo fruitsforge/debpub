@@ -81,6 +81,9 @@ func compareIndexChecksums(expected debian.IndexChecksum, actual fileChecksums) 
 	if actual.size != expected.Size {
 		mismatches = append(mismatches, fmt.Sprintf("Size actual=%d expected=%d", actual.size, expected.Size))
 	}
+	if expected.MD5 == "" && expected.SHA1 == "" && expected.SHA256 == "" && expected.SHA512 == "" {
+		mismatches = append(mismatches, "no cryptographic checksums declared in Release index entry")
+	}
 	if expected.MD5 != "" && !strings.EqualFold(actual.md5, expected.MD5) {
 		mismatches = append(mismatches, fmt.Sprintf("MD5Sum actual=%s expected=%s", actual.md5, expected.MD5))
 	}
@@ -98,8 +101,13 @@ func compareIndexChecksums(expected debian.IndexChecksum, actual fileChecksums) 
 
 func comparePackageChecksums(stanza *debian.PackageStanza, actual fileChecksums) []string {
 	var mismatches []string
-	if stanza.Size > 0 && actual.size != stanza.Size {
+	if stanza.Size <= 0 {
+		mismatches = append(mismatches, fmt.Sprintf("Size missing or invalid (%d)", stanza.Size))
+	} else if actual.size != stanza.Size {
 		mismatches = append(mismatches, fmt.Sprintf("Size actual=%d expected=%d", actual.size, stanza.Size))
+	}
+	if stanza.MD5sum == "" && stanza.SHA1 == "" && stanza.SHA256 == "" && stanza.SHA512 == "" {
+		mismatches = append(mismatches, "no cryptographic checksums declared in package stanza")
 	}
 	if stanza.MD5sum != "" && !strings.EqualFold(actual.md5, stanza.MD5sum) {
 		mismatches = append(mismatches, fmt.Sprintf("MD5sum actual=%s expected=%s", actual.md5, stanza.MD5sum))

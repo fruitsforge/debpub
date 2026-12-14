@@ -47,10 +47,15 @@ Examples:
 		ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 
+		if (cfg.ServerTLSCert == "") != (cfg.ServerTLSKey == "") {
+			return errors.New("both --server-tls-cert and --server-tls-key must be provided to enable HTTPS")
+		}
+
 		backend, err := buildStorageBackend(ctx)
 		if err != nil {
 			return fmt.Errorf("storage backend error: %w", err)
 		}
+		defer closeStorageBackend(ctx, backend)
 
 		mgr := api.NewRepositoryManager(cfg, backend)
 

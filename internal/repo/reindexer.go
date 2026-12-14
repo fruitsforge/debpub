@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"path"
 	"slices"
+	"strings"
 
 	"debpub/internal/compress"
 	"debpub/internal/config"
 	"debpub/internal/debian"
-	"debpub/internal/lock"
 	"debpub/internal/logging"
 	"debpub/internal/storage"
 )
@@ -92,7 +92,17 @@ func (r *Reindexer) Reindex(ctx context.Context, opts ReindexOptions) (*ReindexR
 		"dryRun", opts.DryRun,
 	)
 
-	// 1. Discover pool packages.
+	// 1. Acquire distributed locks on pool/ and target codename BEFORE scanning pool/ (skipped in --dry-run).
+	if !opts.DryRun {
+		lockCtx, releaseLocks, err := acquireRepoLocks(ctx, r.cfg, r.storage, "debpub reindex", true, r.cfg.Codename)
+		if err != nil {
+			return nil, fmt.Errorf("reindex: %w", err)
+		}
+		defer releaseLocks()
+		ctx = lockCtx
+	}
+
+	// 2. Discover pool packages.
 	poolByComponent, err := discoverPoolPackages(ctx, r.storage, component, opts.AllComponents)
 	if err != nil {
 		return nil, fmt.Errorf("reindex: %w", err)
@@ -110,44 +120,25 @@ func (r *Reindexer) Reindex(ctx context.Context, opts ReindexOptions) (*ReindexR
 	}
 	slices.Sort(components)
 
-	// 2. Inspect packages and build compressed indices in memory.
+	// 3. Inspect packages and build compressed indices in memory.
 	prepared, err := r.buildIndicesFromPool(ctx, components, poolByComponent)
 	if err != nil {
 		return nil, err
 	}
 
-	// 3. Acquire distributed lock before mutating storage (skipped in --dry-run).
-	if !opts.DryRun && r.cfg.LockEnabled {
-		locker := lock.NewLocker(lock.LockerOptions{
-			Backend:  r.storage,
-			Codename: r.cfg.Codename,
-			Timeout:  r.cfg.LockTimeout,
-			TTL:      r.cfg.LockTTL,
-			Reason:   "debpub reindex",
-			Metadata: r.cfg.ExtraMetadata,
-		})
-		if err := locker.Acquire(ctx); err != nil {
-			return nil, fmt.Errorf("reindex: failed acquiring repository lock: %w", err)
-		}
-		defer func() {
-			_ = locker.Release(context.Background())
-		}()
-	}
-
-	// 4. Upload compressed index variants (when not in --dry-run) and aggregate checksums.
+	// 4. Aggregate prepared checksums and scan untouched components BEFORE mutating live storage.
 	var allIndexChecksums []debian.IndexChecksum
 	var allArchs []string
 	allComponents := slices.Clone(components)
 	generatedIndices := make([]GeneratedIndex, 0, len(prepared))
+	newRelPaths := make(map[string]bool)
 	totalIndexed := 0
 
 	for _, item := range prepared {
-		if !opts.DryRun {
-			if err := uploadIndexOutputs(ctx, r.storage, r.cfg.Codename, item.component, item.arch, item.outputs); err != nil {
-				return nil, fmt.Errorf("reindex: %w", err)
-			}
-		}
 		allIndexChecksums = append(allIndexChecksums, item.checksums...)
+		for _, cs := range item.checksums {
+			newRelPaths[cs.Path] = true
+		}
 		if !slices.Contains(allArchs, item.arch) {
 			allArchs = append(allArchs, item.arch)
 		}
@@ -161,12 +152,12 @@ func (r *Reindexer) Reindex(ctx context.Context, opts ReindexOptions) (*ReindexR
 		})
 	}
 
-	// 5. Preserve untouched components in Release when reindexing a single component.
+	reindexedSet := make(map[string]bool, len(components))
+	for _, comp := range components {
+		reindexedSet[comp] = true
+	}
+
 	if !opts.AllComponents {
-		reindexedSet := make(map[string]bool, len(components))
-		for _, comp := range components {
-			reindexedSet[comp] = true
-		}
 		existingChecksums, existingArchs, existingComps, err := collectUntouchedComponentIndices(ctx, r.storage, r.cfg.Codename, reindexedSet)
 		if err != nil {
 			return nil, fmt.Errorf("reindex: failed scanning untouched components: %w", err)
@@ -192,12 +183,29 @@ func (r *Reindexer) Reindex(ctx context.Context, opts ReindexOptions) (*ReindexR
 	slices.Sort(allArchs)
 	slices.Sort(allComponents)
 
-	// 6. Build and publish (or preview) the Release manifest.
+	// 5. Build Release manifest (and pre-compute GPG signatures before mutating live Packages* files).
 	manifest := buildReleaseManifest(r.cfg, r.cfg.Codename, allArchs, allComponents, allIndexChecksums)
-	releaseBytes := debian.GenerateRelease(manifest)
+	var releaseBytes []byte
 
-	if !opts.DryRun {
-		if err := publishReleaseManifest(ctx, r.storage, r.signer, r.cfg.Sign, r.cfg.Codename, manifest); err != nil {
+	if opts.DryRun {
+		releaseBytes = debian.GenerateRelease(manifest)
+	} else {
+		prepRelease, err := prepareReleasePayload(ctx, r.signer, r.cfg.Sign, manifest)
+		if err != nil {
+			return nil, fmt.Errorf("reindex: %w", err)
+		}
+		releaseBytes = prepRelease.releaseData
+
+		for _, item := range prepared {
+			if err := uploadIndexOutputs(ctx, r.storage, r.cfg.Codename, item.component, item.arch, item.outputs); err != nil {
+				return nil, fmt.Errorf("reindex: %w", err)
+			}
+		}
+		if err := commitPreparedRelease(ctx, r.storage, r.cfg.Codename, prepRelease); err != nil {
+			return nil, fmt.Errorf("reindex: %w", err)
+		}
+		// 6. Prune obsolete Packages* indices under reindexed components that are no longer in Release.
+		if err := r.pruneObsoleteIndices(ctx, opts.AllComponents, reindexedSet, newRelPaths); err != nil {
 			return nil, fmt.Errorf("reindex: %w", err)
 		}
 	}
@@ -285,4 +293,39 @@ func (r *Reindexer) buildIndicesFromPool(ctx context.Context, components []strin
 	}
 
 	return prepared, nil
+}
+
+func (r *Reindexer) pruneObsoleteIndices(ctx context.Context, allComponents bool, reindexedComps, activeRelPaths map[string]bool) error {
+	distPrefix := path.Join("dists", r.cfg.Codename)
+	entries, err := r.storage.List(ctx, distPrefix)
+	if err != nil {
+		return fmt.Errorf("failed listing dists for obsolete index pruning: %w", err)
+	}
+	distPrefixSlash := distPrefix + "/"
+	for _, item := range entries {
+		clean := strings.TrimPrefix(item, "/")
+		relPath, ok := strings.CutPrefix(clean, distPrefixSlash)
+		if !ok {
+			continue
+		}
+		parts := strings.Split(relPath, "/")
+		if len(parts) != 3 {
+			continue
+		}
+		comp, binaryDir, file := parts[0], parts[1], parts[2]
+		if !strings.HasPrefix(binaryDir, "binary-") || !isPackagesVariant(file) {
+			continue
+		}
+		if !allComponents && !reindexedComps[comp] {
+			continue
+		}
+		if activeRelPaths[relPath] {
+			continue
+		}
+		slog.InfoContext(ctx, "Pruning obsolete Packages index", "path", clean)
+		if err := r.storage.Delete(ctx, clean); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return fmt.Errorf("failed pruning obsolete index %s: %w", clean, err)
+		}
+	}
+	return nil
 }

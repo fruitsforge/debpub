@@ -22,6 +22,7 @@ ARG GIT_COMMIT=none
 ARG BUILD_DATE=unknown
 
 RUN CGO_ENABLED=0 GOOS=linux go build \
+    -trimpath \
     -ldflags="-s -w -X debpub/internal/version.Version=${VERSION} -X debpub/internal/version.GitCommit=${GIT_COMMIT} -X debpub/internal/version.BuildDate=${BUILD_DATE}" \
     -o /bin/debpub .
 
@@ -54,7 +55,7 @@ ENTRYPOINT ["debpub"]
 
 # ==========================================
 # Stage 3: Production Runtime Image (Ubuntu 26.04 LTS)
-# Includes GPG, SSH/SFTP client, MinIO client (mc), curl, jq, and dpkg
+# Minimal non-root runtime with GPG and CA certificates
 # ==========================================
 FROM ubuntu:${UBUNTU_VERSION} AS final
 
@@ -63,18 +64,18 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     gnupg \
-    openssh-client \
-    dpkg \
-    curl \
-    jq \
     tzdata \
-    && curl -sSL https://dl.min.io/client/mc/release/linux-amd64/mc -o /usr/local/bin/mc 2>/dev/null || true \
-    && chmod +x /usr/local/bin/mc 2>/dev/null || true \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system debpub \
+    && useradd --system --gid debpub --create-home debpub \
+    && mkdir -p /workspace /home/debpub/.gnupg /home/debpub/.ssh \
+    && chown -R debpub:debpub /workspace /home/debpub \
+    && chmod 0700 /home/debpub/.gnupg /home/debpub/.ssh
 
 COPY --from=builder /bin/debpub /usr/local/bin/debpub
 
 WORKDIR /workspace
+USER debpub
 
 ENTRYPOINT ["debpub"]
 CMD ["--help"]

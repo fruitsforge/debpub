@@ -25,10 +25,11 @@ Examples:
   debpub show my-app -c bookworm --dir ./repo --json`,
 	Args: cobra.RangeArgs(1, 2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		ctx, querier, err := initQueryRunner(cmd)
+		ctx, querier, cleanup, err := initQueryRunner(cmd)
 		if err != nil {
 			return err
 		}
+		defer cleanup()
 
 		version := ""
 		if len(args) == 2 {

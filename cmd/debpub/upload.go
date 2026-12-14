@@ -73,9 +73,7 @@ Examples:
 		if err != nil {
 			return fmt.Errorf("storage backend error: %w", err)
 		}
-		if closer, ok := backend.(io.Closer); ok {
-			defer func() { _ = closer.Close() }()
-		}
+		defer closeStorageBackend(ctx, backend)
 
 		uploader := repo.NewUploader(cfg, backend, buildSigner())
 		report, uploadErr := uploader.Upload(ctx, repo.UploadOptions{

@@ -25,10 +25,11 @@ Examples:
   debpub list -c bookworm --bucket my-deb-repo --json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		ctx, querier, err := initQueryRunner(cmd)
+		ctx, querier, cleanup, err := initQueryRunner(cmd)
 		if err != nil {
 			return err
 		}
+		defer cleanup()
 
 		stanzas, err := querier.ListPackages(ctx, repo.ListOptions{
 			Codename:     cfg.Codename,

@@ -28,9 +28,12 @@ func computePoolPath(component string, pkg *debian.DebPackage) string {
 		component = config.DefaultComponent
 	}
 	pkgName := pkg.Control.Package
-	prefix := string(pkgName[0])
-	if strings.HasPrefix(pkgName, "lib") && len(pkgName) > 3 {
-		prefix = pkgName[:4]
+	prefix := "_"
+	if len(pkgName) > 0 {
+		prefix = string(pkgName[0])
+		if strings.HasPrefix(pkgName, "lib") && len(pkgName) > 3 {
+			prefix = pkgName[:4]
+		}
 	}
 
 	filename := fmt.Sprintf("%s_%s_%s.deb", pkg.Control.Package, pkg.Control.Version, pkg.Control.Architecture)

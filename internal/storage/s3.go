@@ -212,20 +212,19 @@ func (s *S3Backend) PutIfNotExist(ctx context.Context, path string, data []byte)
 			return nil
 		}
 
-		// Check if PreconditionFailed (HTTP 412)
+		// Check if PreconditionFailed (HTTP 412) or ConditionalRequestConflict (HTTP 409)
 		var respErr *awshttp.ResponseError
-		if errors.As(err, &respErr) && respErr.HTTPStatusCode() == 412 {
+		if errors.As(err, &respErr) && (respErr.HTTPStatusCode() == 412 || respErr.HTTPStatusCode() == 409) {
 			return ErrAlreadyExists
 		}
 		var apiErr smithy.APIError
-		if errors.As(err, &apiErr) && apiErr.ErrorCode() == "PreconditionFailed" {
+		if errors.As(err, &apiErr) && (apiErr.ErrorCode() == "PreconditionFailed" || apiErr.ErrorCode() == "ConditionalRequestConflict") {
 			return ErrAlreadyExists
 		}
 
-		// If server returned 400 or 501 (e.g. older MinIO or Ceph not supporting If-None-Match), fallback
-		if errors.As(err, &respErr) && (respErr.HTTPStatusCode() == 400 || respErr.HTTPStatusCode() == 501) {
-			// Fallback to legacy optimistic check-then-put
-			return s.putIfNotExistLegacy(ctx, path, data)
+		// Fail closed on HTTP 501 NotImplemented so atomic locking is never silently weakened.
+		if errors.As(err, &respErr) && respErr.HTTPStatusCode() == 501 {
+			return fmt.Errorf("s3 conditional put: endpoint does not support If-None-Match (HTTP 501); pass --s3-legacy-locking to opt into non-atomic locking: %w", err)
 		}
 
 		return fmt.Errorf("s3 conditional put: %w", err)

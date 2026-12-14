@@ -12,13 +12,13 @@ import (
 )
 
 // initQueryRunner loads config with flag precedence, validates required query flags,
-// initializes the storage backend, and returns a ready-to-use repo.Querier.
-func initQueryRunner(cmd *cobra.Command) (context.Context, *repo.Querier, error) {
+// initializes the storage backend, and returns a ready-to-use repo.Querier with a cleanup func.
+func initQueryRunner(cmd *cobra.Command) (context.Context, *repo.Querier, func(), error) {
 	if err := loadConfigWithPrecedence(cmd); err != nil {
-		return nil, nil, fmt.Errorf("config error: %w", err)
+		return nil, nil, nil, fmt.Errorf("config error: %w", err)
 	}
 	if cfg.Codename == "" {
-		return nil, nil, errors.New("missing required --codename (-c) or codename in config file")
+		return nil, nil, nil, errors.New("missing required --codename (-c) or codename in config file")
 	}
 
 	normalizeReadOnlyConfig(cfg)
@@ -30,8 +30,9 @@ func initQueryRunner(cmd *cobra.Command) (context.Context, *repo.Querier, error)
 
 	backend, err := buildStorageBackend(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("storage backend error: %w", err)
+		return nil, nil, nil, fmt.Errorf("storage backend error: %w", err)
 	}
+	cleanup := func() { closeStorageBackend(ctx, backend) }
 
-	return ctx, repo.NewQuerier(backend), nil
+	return ctx, repo.NewQuerier(backend), cleanup, nil
 }

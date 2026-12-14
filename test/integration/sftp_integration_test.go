@@ -23,12 +23,13 @@ func getSFTPBackend(basePath string) (*storage.SFTPBackend, error) {
 	user := getEnvOrDefault("SFTP_USER", "testuser")
 	pass := getEnvOrDefault("SFTP_PASSWORD", "testpassword")
 
-	return storage.NewSFTPBackend(storage.SFTPOptions{
-		Host:     host,
-		Port:     port,
-		User:     user,
-		Password: pass,
-		BasePath: basePath,
+	return storage.NewSFTPBackend(context.Background(), storage.SFTPOptions{
+		Host:                  host,
+		Port:                  port,
+		User:                  user,
+		Password:              pass,
+		BasePath:              basePath,
+		InsecureIgnoreHostKey: true,
 	})
 }
 

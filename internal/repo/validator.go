@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -212,10 +213,42 @@ func (v *Validator) validateDistribution(
 	// 2. Verify GPG signatures when signed files exist or --verify-signature is requested
 	v.verifySignatures(ctx, &dr, addIssue, opts.VerifySignature, releasePath, releaseBytes, hasRelease, releaseGPGPath, releaseGPGBytes, hasReleaseGPG, inReleasePath, inReleaseBytes, hasInRelease)
 
-	// 3. Parse Release manifest (prefer plain Release, fall back to InRelease)
+	// 2b. Verify payload parity when both Release and InRelease exist
+	if hasRelease && hasInRelease {
+		inBody, errIn := debian.ExtractClearsignedBody(inReleaseBytes)
+		switch {
+		case errIn != nil:
+			dr.SignatureStatus = SignatureInvalid
+			addIssue(ValidationIssue{
+				Kind:    IssueSignatureInvalid,
+				Path:    inReleasePath,
+				Message: fmt.Sprintf("InRelease clearsign structure invalid: %v", errIn),
+			})
+		case bytes.Contains(releaseBytes, []byte("-----BEGIN PGP")):
+			dr.SignatureStatus = SignatureInvalid
+			addIssue(ValidationIssue{
+				Kind:    IssueParseError,
+				Path:    releasePath,
+				Message: "plain Release file contains unexpected PGP armor",
+			})
+		default:
+			normIn := bytes.TrimRight(bytes.ReplaceAll(inBody, []byte("\r\n"), []byte("\n")), "\n")
+			normRel := bytes.TrimRight(bytes.ReplaceAll(releaseBytes, []byte("\r\n"), []byte("\n")), "\n")
+			if !bytes.Equal(normIn, normRel) {
+				dr.SignatureStatus = SignatureInvalid
+				addIssue(ValidationIssue{
+					Kind:    IssueSignatureInvalid,
+					Path:    inReleasePath,
+					Message: "InRelease signed payload does not match Release manifest content",
+				})
+			}
+		}
+	}
+
+	// 3. Parse Release manifest (prefer signed InRelease when Release.gpg is absent)
 	manifestRaw := releaseBytes
 	manifestPath := releasePath
-	if !hasRelease {
+	if !hasRelease || (hasInRelease && !hasReleaseGPG) {
 		manifestRaw = inReleaseBytes
 		manifestPath = inReleasePath
 	}
@@ -239,6 +272,14 @@ func (v *Validator) validateDistribution(
 
 	for _, entry := range manifest.Indices {
 		dr.IndicesChecked++
+		if isUnsafeRelativePath(entry.Path) {
+			addIssue(ValidationIssue{
+				Kind:    IssueParseError,
+				Path:    entry.Path,
+				Message: fmt.Sprintf("unsafe index path in Release manifest: %q", entry.Path),
+			})
+			continue
+		}
 		storagePath := path.Join("dists", codename, entry.Path)
 
 		var rawBytes []byte
@@ -347,11 +388,11 @@ func (v *Validator) verifySignatures(
 	hasInRelease bool,
 ) {
 	hasSignedFiles := hasInRelease || hasReleaseGPG
-	if !hasSignedFiles && !requireSig {
-		dr.SignatureStatus = SignatureUnsigned
-		return
-	}
-	if !hasSignedFiles && requireSig {
+	if !hasSignedFiles {
+		if !requireSig {
+			dr.SignatureStatus = SignatureUnsigned
+			return
+		}
 		dr.SignatureStatus = SignatureMissing
 		addIssue(ValidationIssue{
 			Kind:    IssueSignatureMissing,
@@ -428,27 +469,40 @@ func (v *Validator) verifyPackageStanza(
 		return nil
 	}
 
-	cached, ok := poolCache[stanza.Filename]
+	cleanFn := strings.TrimPrefix(stanza.Filename, "/")
+	if isUnsafeRelativePath(cleanFn) || !strings.HasPrefix(cleanFn, "pool/") {
+		addIssue(ValidationIssue{
+			Kind:    IssueParseError,
+			Path:    stanza.Filename,
+			Package: stanza.Package,
+			Version: stanza.Version,
+			Arch:    stanza.Architecture,
+			Message: fmt.Sprintf("unsafe or non-pool package Filename %q", stanza.Filename),
+		})
+		return nil
+	}
+
+	cached, ok := poolCache[cleanFn]
 	if !ok {
 		if deep {
-			sums, missing, err := v.streamHashFile(ctx, stanza.Filename)
+			sums, missing, err := v.streamHashFile(ctx, cleanFn)
 			if err != nil {
-				return fmt.Errorf("validate: failed reading package %s: %w", stanza.Filename, err)
+				return fmt.Errorf("validate: failed reading package %s: %w", cleanFn, err)
 			}
 			cached = poolCheckResult{missing: missing, checksums: sums}
 		} else {
-			sz, err := v.storage.Size(ctx, stanza.Filename)
+			sz, err := v.storage.Size(ctx, cleanFn)
 			if err != nil {
 				if errors.Is(err, storage.ErrNotFound) {
 					cached = poolCheckResult{missing: true}
 				} else {
-					return fmt.Errorf("validate: failed stat package %s: %w", stanza.Filename, err)
+					return fmt.Errorf("validate: failed stat package %s: %w", cleanFn, err)
 				}
 			} else {
 				cached = poolCheckResult{checksums: fileChecksums{size: sz}}
 			}
 		}
-		poolCache[stanza.Filename] = cached
+		poolCache[cleanFn] = cached
 	}
 
 	if cached.missing {
