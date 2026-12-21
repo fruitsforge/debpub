@@ -60,17 +60,35 @@ Starts an embedded HTTP/HTTPS server with REST API endpoints and an interactive 
 debpub serve [flags]
 ```
 
+### Examples
+```bash
+# Start web browser against a local repository
+debpub serve --dir /var/www/repos/apt -c bookworm
+
+# Browse a foreign remote APT repository over HTTPS (uses system temp cache)
+debpub serve --url https://deb.debian.org/debian -c bookworm --component main
+
+# Browse a remote HTTP/HTTPS repository with a custom cache directory or no disk cache
+debpub serve --url https://apt.releases.hashicorp.com -c bookworm --cache-dir ./repositories/hashicorp --cache-ttl 30m
+debpub serve --url https://example.com/apt -c stable --no-cache
+```
+
 ### Flags Specification
 
 | Flag | Shorthand | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `--server-port` | | int | `8080` | HTTP/HTTPS server listening port |
-| `--server-bind` | | string | `0.0.0.0` | HTTP/HTTPS server bind IP address or hostname |
+| `--server-bind` | | string | `127.0.0.1` | HTTP/HTTPS server bind IP address or hostname |
 | `--server-tls-cert` | | string | `""` | Path to TLS certificate file for HTTPS |
 | `--server-tls-key` | | string | `""` | Path to TLS private key file for HTTPS |
+| `--url` | | string | `""` | Base URL of a foreign remote APT repository over `http://` or `https://` (auto-selects read-only `http` storage) |
+| `--cache-dir` | | string | `<os.TempDir>/debpub-cache` | Local directory used to cache downloaded HTTP index files (`Release`, `InRelease`, `Packages*`) |
+| `--cache-ttl` | | duration | `1h` | Duration cached HTTP index files remain fresh before `ETag`/`If-Modified-Since` revalidation (`0` reuses until manual refresh; accepts units like `30m`, `1h` or raw seconds) |
+| `--no-cache` | | boolean | `false` | Disable persisting downloaded HTTP index files to local disk (stream in memory only) |
+| `--http-timeout` | | duration | `30s` | Per-request timeout for fetching remote HTTP index files (accepts units like `30s`, `1m` or raw seconds) |
 | `--config` | | string | | Path to `debpub.json` configuration file |
 | `--verbose` | `-v` | count | `0` | Increase logging verbosity (`-v` debug, `-vv` trace with source locations, `-vvv` include AWS SDK/transport diagnostics) |
-| `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`) |
+| `--storage` | | string | `file` | Storage backend (`s3`, `sftp`, `file`, `http`; `http` is read-only) |
 | `--codename` | `-c` | string | `""` | Distribution codename (auto-discovered if omitted) |
 | `--component` | `-m` | string | `main` | Repository component (auto-discovered from `Release` or `dists/`) |
 | `--dir` | | string | `.` | Local repository root directory (for `file` storage) |

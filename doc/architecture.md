@@ -60,6 +60,7 @@ debpub/
 │   │   ├── storage.go            # StorageBackend interface
 │   │   ├── s3.go                 # AWS S3 & S3-compatible backend (aws-sdk-go-v2)
 │   │   ├── sftp.go               # SFTP backend (pkg/sftp + x/crypto/ssh)
+│   │   ├── http.go               # Read-only HTTP/HTTPS backend with FileBackend-backed disk cache
 │   │   └── file.go               # Local filesystem backend (atomic temp-file rename)
 │   ├── testutil/                 # Shared test utilities (synthetic .deb generation)
 │   └── version/                  # Build metadata & semantic versioning
@@ -110,7 +111,7 @@ Formatting conforms to Debian Policy 5.1: Unix LF (`\n`), single-space continuat
 ## 4. Storage & Distributed Locking (`internal/storage`, `internal/lock`)
 
 ### 4.1 `StorageBackend` Interface
-All backends (`FileBackend`, `S3Backend`, `SFTPBackend`) implement a unified object storage interface:
+All backends (`FileBackend`, `S3Backend`, `SFTPBackend`, and read-only `HTTPBackend`) implement a unified object storage interface:
 
 ```go
 type StorageBackend interface {
@@ -164,7 +165,7 @@ Promotes packages between codenames and/or components with **zero pool binary up
 4. **Commit & Lock Release**: Upload target `Packages*` variants, commit `dists/<toCodename>/Release` (and signatures), then release all locks in reverse order.
 
 ### 5.3 Embedded Web Browser & API (`debpub serve` → `internal/api`)
-`RepositoryManager` discovers codenames, components, architectures, and `Release`/`Packages*` indices (supporting plain, `.gz`, `.bz2`, `.xz`), serializes concurrent `SyncIndexes` runs via `syncMu` while keeping HTTP reads non-blocking under `sync.RWMutex`, evicts deleted metadata on partial syncs, and serves a JSON REST API alongside offline embedded web UI assets over HTTP or HTTPS.
+`RepositoryManager` discovers codenames, components, architectures, and `Release`/`Packages*` indices (supporting plain, `.gz`, `.bz2`, `.xz`, including `Release`-manifest-driven discovery when `List` returns `storage.ErrUnsupported` on `HTTPBackend`), serializes concurrent `SyncIndexes` runs via `syncMu` while keeping HTTP reads non-blocking under `sync.RWMutex`, evicts deleted metadata on partial syncs, bypasses HTTP cache TTL on `POST /api/fetch`, supports validated `.deb` downloads (`GET /api/download`, redirecting on HTTP/HTTPS backends or streaming otherwise), and serves a JSON REST API alongside offline embedded web UI assets over HTTP or HTTPS.
 
 ### 5.4 Repository Reindexing from Pool (`debpub reindex` → `Reindexer.Reindex`)
 Rebuilds `dists/<codename>` metadata from scratch using `pool/` as the sole input:

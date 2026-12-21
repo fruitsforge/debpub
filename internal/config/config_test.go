@@ -89,6 +89,7 @@ func TestFormatDurationDisplay(t *testing.T) {
 		{3 * time.Minute, "3m"},
 		{120 * time.Second, "2m"},
 		{45 * time.Second, "45s"},
+		{1 * time.Hour, "1h"},
 		{0, "0s"},
 		{90 * time.Second, "90s"},
 	}
@@ -260,5 +261,74 @@ func TestLoadConfigFile_OmittedLockRetainsDefaults(t *testing.T) {
 	}
 	if cfg.LockTTL != DefaultLockTTL {
 		t.Errorf("LockTTL = %v, want default %v", cfg.LockTTL, DefaultLockTTL)
+	}
+}
+
+func TestValidateRepoURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		rawURL  string
+		wantErr bool
+	}{
+		{"valid https", "https://deb.debian.org/debian", false},
+		{"valid http with port", "http://127.0.0.1:8080/apt", false},
+		{"empty", "", true},
+		{"ftp scheme", "ftp://example.com/debian", true},
+		{"file scheme", "file:///var/repo", true},
+		{"missing host", "https:///debian", true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateRepoURL(tc.rawURL)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("ValidateRepoURL(%q) err = %v, wantErr %v", tc.rawURL, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadConfigFile_HTTPBlock(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "debpub.json")
+
+	jsonContent := `{
+		"storage": "http",
+		"codename": "bookworm",
+		"http": {
+			"url": "https://deb.debian.org/debian",
+			"cache_dir": "./repositories/debian",
+			"cache_ttl": "30m",
+			"no_cache": true,
+			"timeout": "15s"
+		}
+	}`
+
+	if err := os.WriteFile(configPath, []byte(jsonContent), 0644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg := DefaultConfig()
+	if err := LoadConfigFile(configPath, cfg); err != nil {
+		t.Fatalf("LoadConfigFile: %v", err)
+	}
+
+	if !cfg.IsReadOnlyStorage() {
+		t.Fatalf("IsReadOnlyStorage() = false, want true")
+	}
+	if cfg.RepoURL != "https://deb.debian.org/debian" {
+		t.Errorf("RepoURL = %q, want https://deb.debian.org/debian", cfg.RepoURL)
+	}
+	if cfg.CacheDir != "./repositories/debian" {
+		t.Errorf("CacheDir = %q, want ./repositories/debian", cfg.CacheDir)
+	}
+	if cfg.CacheTTL != 30*time.Minute {
+		t.Errorf("CacheTTL = %v, want 30m", cfg.CacheTTL)
+	}
+	if !cfg.NoCache {
+		t.Errorf("NoCache = false, want true")
+	}
+	if cfg.HTTPTimeout != 15*time.Second {
+		t.Errorf("HTTPTimeout = %v, want 15s", cfg.HTTPTimeout)
 	}
 }

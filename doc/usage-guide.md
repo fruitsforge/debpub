@@ -231,6 +231,31 @@ debpub serve \
   --server-port 8080
 ```
 
+### Foreign Remote APT Repository (Read-Only HTTP/HTTPS)
+Browse any public or internal APT repository directly over `http://` or `https://` without pre-downloading it. Passing `--url` automatically selects the read-only `http` storage backend and caches downloaded `Release`, `InRelease`, and `Packages*` index files locally with `ETag` / `If-Modified-Since` revalidation:
+
+```bash
+# Browse Debian bookworm using the default system temp cache directory
+debpub serve --url https://deb.debian.org/debian -c bookworm --component main
+
+# Persist cached index files in a custom directory with a 30-minute TTL
+debpub serve \
+  --url https://apt.releases.hashicorp.com \
+  -c bookworm \
+  --cache-dir ./repositories/hashicorp \
+  --cache-ttl 30m
+
+# Stream index files in memory without writing to local disk
+debpub serve \
+  --url https://example.com/apt \
+  -c stable \
+  --no-cache \
+  --http-timeout 60s
+```
+
+> [!NOTE]
+> The `http` storage backend is strictly read-only and is rejected by mutating subcommands (`publish`, `upload`, `remove`, `clean`, `reindex`, `copy`). Clicking **Fetch Index** in the web UI (or calling `POST /api/fetch`) bypasses `--cache-ttl` and revalidates remote metadata on demand.
+
 ### Custom HTTPS / TLS Termination
 ```bash
 debpub serve \
@@ -252,7 +277,8 @@ The embedded daemon exposes REST API endpoints for automation and tooling:
 | `/api/info?codename=<name>&component=<comp>` | `GET` | Returns repository metadata, active targets, and total package/version counts. |
 | `/api/packages?codename=<name>&component=<comp>&arch=<arch>&q=<search>` | `GET` | Lists package cards with all available versions. |
 | `/api/packages/{name}?codename=<name>&component=<comp>&version=<ver>` | `GET` | Returns complete Debian control paragraph for a package. |
-| `/api/fetch?codename=<name>&component=<comp>` | `POST` | Triggers an in-memory re-sync and auto-discovery of remote indexes. |
+| `/api/download?codename=<name>&component=<comp>&filename=<path>` | `GET` | Downloads a validated `.deb` file from the loaded index (`302` redirect to upstream URL on HTTP/HTTPS backends; streamed directly on `file`/`s3`/`sftp`). |
+| `/api/fetch?codename=<name>&component=<comp>` | `POST` | Triggers an in-memory re-sync and auto-discovery of remote indexes (bypasses HTTP `--cache-ttl` to revalidate on demand). |
 
 ---
 

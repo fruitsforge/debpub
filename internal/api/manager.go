@@ -74,7 +74,23 @@ func (s *syncState) addArch(a string) {
 }
 
 // packagesVariantRank orders Packages variants by preference (lowest = best).
-func packagesVariantRank(base string) int {
+// When preferCompressed is true (e.g. over HTTP/HTTPS), compressed variants are preferred
+// to minimize network transfer.
+func packagesVariantRank(base string, preferCompressed bool) int {
+	if preferCompressed {
+		switch base {
+		case "Packages.gz":
+			return 0
+		case "Packages.xz":
+			return 1
+		case "Packages.bz2":
+			return 2
+		case "Packages":
+			return 3
+		default:
+			return 99
+		}
+	}
 	switch base {
 	case "Packages":
 		return 0
@@ -87,6 +103,30 @@ func packagesVariantRank(base string) int {
 	default:
 		return 99
 	}
+}
+
+// selectBestPackagesByDir chooses the highest-priority Packages variant per directory
+// from candidate paths under codenamePrefix.
+func selectBestPackagesByDir(candidates []string, codenamePrefix string, allowedDirs map[string]bool, preferCompressed bool) map[string]string {
+	bestByDir := make(map[string]string)
+	for _, item := range candidates {
+		cleanItem := strings.TrimPrefix(item, "/")
+		if !strings.HasPrefix(cleanItem, codenamePrefix) {
+			continue
+		}
+		dir := path.Dir(cleanItem)
+		if allowedDirs != nil && !allowedDirs[dir] {
+			continue
+		}
+		rank := packagesVariantRank(path.Base(cleanItem), preferCompressed)
+		if rank == 99 {
+			continue
+		}
+		if existing, ok := bestByDir[dir]; !ok || rank < packagesVariantRank(path.Base(existing), preferCompressed) {
+			bestByDir[dir] = cleanItem
+		}
+	}
+	return bestByDir
 }
 
 // SyncIndexes fetches indices for specified or configured codename and component.
@@ -124,12 +164,12 @@ func (m *RepositoryManager) SyncIndexes(ctx context.Context, codename, component
 		targetCodenames = []string{codename}
 	} else {
 		entries, err := m.storage.List(ctx, "dists")
-		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		if err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, storage.ErrUnsupported) {
 			return fmt.Errorf("sync: failed listing dists/: %w", err)
 		}
-		if len(entries) == 0 {
+		if len(entries) == 0 && !errors.Is(err, storage.ErrUnsupported) {
 			entries, err = m.storage.List(ctx, "dists/")
-			if err != nil && !errors.Is(err, storage.ErrNotFound) {
+			if err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, storage.ErrUnsupported) {
 				return fmt.Errorf("sync: failed listing dists/: %w", err)
 			}
 		}
@@ -250,30 +290,39 @@ func (m *RepositoryManager) SyncIndexes(ctx context.Context, codename, component
 
 		// 2. Discover and ingest Packages indexes, deduplicating variants per directory.
 		loadedDirs := make(map[string]bool)
+		preferCompressed := m.cfg.IsReadOnlyStorage()
+
+		probeDirs := []string{path.Join("dists", curCodename)}
+		for _, comp := range comps {
+			for _, arch := range archs {
+				probeDirs = append(probeDirs, path.Join("dists", curCodename, comp, "binary-"+arch))
+			}
+		}
 
 		codenamePrefix := path.Join("dists", curCodename) + "/"
 		listed, err := m.storage.List(ctx, codenamePrefix)
-		if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		if err != nil && !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, storage.ErrUnsupported) {
 			return fmt.Errorf("sync: failed listing dists/%s: %w", curCodename, err)
 		}
+
+		var bestByDir map[string]string
 		if len(listed) > 0 {
-			// Pick only the highest-priority Packages variant per directory.
-			bestByDir := make(map[string]string)
-			for _, item := range listed {
-				cleanItem := strings.TrimPrefix(item, "/")
-				if !strings.HasPrefix(cleanItem, codenamePrefix) {
-					continue
-				}
-				base := path.Base(cleanItem)
-				rank := packagesVariantRank(base)
-				if rank == 99 {
-					continue
-				}
-				dir := path.Dir(cleanItem)
-				if existing, ok := bestByDir[dir]; !ok || rank < packagesVariantRank(path.Base(existing)) {
-					bestByDir[dir] = cleanItem
-				}
+			bestByDir = selectBestPackagesByDir(listed, codenamePrefix, nil, preferCompressed)
+		} else if manifest, ok := next.releaseMeta[curCodename]; ok && len(manifest.Indices) > 0 {
+			// When storage does not support List (e.g. HTTP), use the Release manifest's
+			// index table to fetch only the exact Packages variants that exist.
+			allowedDirs := make(map[string]bool, len(probeDirs))
+			for _, d := range probeDirs {
+				allowedDirs[d] = true
 			}
+			candidates := make([]string, 0, len(manifest.Indices))
+			for _, idxEntry := range manifest.Indices {
+				candidates = append(candidates, path.Join("dists", curCodename, idxEntry.Path))
+			}
+			bestByDir = selectBestPackagesByDir(candidates, codenamePrefix, allowedDirs, preferCompressed)
+		}
+
+		if len(bestByDir) > 0 {
 			dirs := make([]string, 0, len(bestByDir))
 			for dir := range bestByDir {
 				dirs = append(dirs, dir)
@@ -300,13 +349,10 @@ func (m *RepositoryManager) SyncIndexes(ctx context.Context, codename, component
 			}
 		}
 
-		// Second, probe standard flat and hierarchical directories not already loaded via List.
+		// Second, probe standard flat and hierarchical directories not already loaded via List or Release.
 		variants := []string{"", ".gz", ".xz", ".bz2"}
-		probeDirs := []string{path.Join("dists", curCodename)}
-		for _, comp := range comps {
-			for _, arch := range archs {
-				probeDirs = append(probeDirs, path.Join("dists", curCodename, comp, "binary-"+arch))
-			}
+		if preferCompressed {
+			variants = []string{".gz", ".xz", ".bz2", ""}
 		}
 
 		for _, dir := range probeDirs {
@@ -546,6 +592,7 @@ func (m *RepositoryManager) GetRepoInfo(codename, component string) RepoInfo {
 		Bucket:         m.cfg.Bucket,
 		Prefix:         m.cfg.Prefix,
 		LocalDir:       m.cfg.LocalDir,
+		RepoURL:        m.cfg.RepoURL,
 		Codename:       codename,
 		Component:      component,
 		Architectures:  slices.Clone(m.knownArchs),
@@ -729,4 +776,47 @@ func (m *RepositoryManager) collectStanzas(codename, component, arch string) []*
 	}
 
 	return results
+}
+
+type urlResolver interface {
+	ResolveURL(relPath string) (string, error)
+}
+
+// ResolvePackageDownload validates that filename belongs to a known package stanza
+// in the loaded index. If the storage backend exposes remote URLs (HTTPBackend),
+// redirectURL is populated so callers can issue a 302 redirect instead of proxying.
+func (m *RepositoryManager) ResolvePackageDownload(codename, component, filename string) (redirectURL string, ok bool) {
+	if filename == "" {
+		return "", false
+	}
+
+	m.mu.RLock()
+	stanzas := m.collectStanzas(codename, component, "")
+	found := false
+	for _, s := range stanzas {
+		if s.Filename == filename {
+			found = true
+			break
+		}
+	}
+	m.mu.RUnlock()
+
+	if !found {
+		return "", false
+	}
+
+	if resolver, isHTTP := m.storage.(urlResolver); isHTTP {
+		u, err := resolver.ResolveURL(filename)
+		if err != nil {
+			return "", false
+		}
+		return u, true
+	}
+
+	return "", true
+}
+
+// OpenPackage opens a validated package path from the underlying storage backend.
+func (m *RepositoryManager) OpenPackage(ctx context.Context, filename string) (io.ReadCloser, error) {
+	return m.storage.Get(ctx, filename)
 }

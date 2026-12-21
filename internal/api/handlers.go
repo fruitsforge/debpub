@@ -2,10 +2,15 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"path"
 	"strings"
 	"time"
+
+	"debpub/internal/storage"
 )
 
 // Server encapsulates the HTTP handler and routing for the debpub repository browser.
@@ -39,6 +44,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/info", s.handleGetInfo)
 	s.mux.HandleFunc("GET /api/packages", s.handleListPackages)
 	s.mux.HandleFunc("GET /api/packages/{name}", s.handleGetPackage)
+	s.mux.HandleFunc("GET /api/download", s.handleDownload)
 	s.mux.HandleFunc("POST /api/fetch", s.handleFetch)
 }
 
@@ -103,7 +109,7 @@ func (s *Server) handleFetch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.manager.SyncIndexes(r.Context(), codename, component); err != nil {
+	if err := s.manager.SyncIndexes(storage.WithBypassCache(r.Context()), codename, component); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -120,6 +126,53 @@ func (s *Server) handleFetch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
+	codename := r.URL.Query().Get("codename")
+	component := r.URL.Query().Get("component")
+	filename := r.URL.Query().Get("filename")
+
+	if err := validateRepoSegment(codename); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateRepoSegment(component); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if filename == "" {
+		writeError(w, http.StatusBadRequest, "filename is required")
+		return
+	}
+
+	redirectURL, ok := s.manager.ResolvePackageDownload(codename, component, filename)
+	if !ok {
+		writeError(w, http.StatusNotFound, "package file not found in index")
+		return
+	}
+
+	if redirectURL != "" {
+		http.Redirect(w, r, redirectURL, http.StatusFound)
+		return
+	}
+
+	rc, err := s.manager.OpenPackage(r.Context(), filename)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "package file not found in storage")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer func() { _ = rc.Close() }()
+
+	base := path.Base(filename)
+	w.Header().Set("Content-Type", "application/vnd.debian.binary-package")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", base))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, rc)
 }
 
 func (s *Server) handleIndexHTML(w http.ResponseWriter, r *http.Request) {

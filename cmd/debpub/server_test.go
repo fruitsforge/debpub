@@ -4,8 +4,12 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"debpub/internal/config"
+	"debpub/internal/storage"
 )
 
 func TestServeCmdFlagsAndRegistration(t *testing.T) {
@@ -18,7 +22,10 @@ func TestServeCmdFlagsAndRegistration(t *testing.T) {
 	}
 
 	// Verify flags exist
-	flags := []string{"server-port", "server-bind", "server-tls-cert", "server-tls-key"}
+	flags := []string{
+		"server-port", "server-bind", "server-tls-cert", "server-tls-key",
+		"url", "cache-dir", "cache-ttl", "no-cache", "http-timeout",
+	}
 	for _, f := range flags {
 		if serveCmd.Flags().Lookup(f) == nil {
 			t.Errorf("flag %q not found on serveCmd", f)
@@ -72,5 +79,42 @@ func TestServeCmdExecutionWithCancellation(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("serveCmd failed to shut down within timeout")
+	}
+}
+
+func TestHTTPStorageAutoSelectAndWriteGuards(t *testing.T) {
+	origCfg := cfg
+	origConfigFile := configFile
+	defer func() {
+		cfg = origCfg
+		configFile = origConfigFile
+	}()
+
+	cfg = config.DefaultConfig()
+	configFile = ""
+	cfg.RepoURL = "https://deb.debian.org/debian"
+	cfg.CacheDir = t.TempDir()
+
+	if err := loadConfigWithPrecedence(serveCmd); err != nil {
+		t.Fatalf("loadConfigWithPrecedence: %v", err)
+	}
+	if cfg.Storage != "http" {
+		t.Fatalf("cfg.Storage = %q, want http when RepoURL is set", cfg.Storage)
+	}
+
+	backend, err := buildStorageBackend(context.Background())
+	if err != nil {
+		t.Fatalf("buildStorageBackend(http): %v", err)
+	}
+	if _, ok := backend.(*storage.HTTPBackend); !ok {
+		t.Fatalf("backend type = %T, want *storage.HTTPBackend", backend)
+	}
+
+	// Verify write subcommands reject read-only HTTP backend.
+	for _, cmdName := range []string{"publish", "upload", "remove", "clean", "reindex", "copy"} {
+		err := requireWritableStorage(cmdName)
+		if err == nil || !strings.Contains(err.Error(), "read-only") {
+			t.Errorf("requireWritableStorage(%q) = %v, want read-only error", cmdName, err)
+		}
 	}
 }

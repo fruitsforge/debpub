@@ -97,11 +97,26 @@ func normalizeReadOnlyConfig(cfg *config.Config) {
 		}
 	}
 
+	if cfg.IsReadOnlyStorage() {
+		slog.Info("Using read-only HTTP/HTTPS storage backend",
+			"url", cfg.RepoURL,
+			"cacheDir", cfg.CacheDir,
+			"noCache", cfg.NoCache,
+			"cacheTTL", config.FormatDurationDisplay(cfg.CacheTTL),
+			"httpTimeout", config.FormatDurationDisplay(cfg.HTTPTimeout),
+		)
+	}
+
 	slog.Debug("Resolved read-only query configuration",
 		"storage", cfg.Storage,
 		"codename", cfg.Codename,
 		"component", cfg.Component,
 		"localDir", cfg.LocalDir,
+		"repoURL", cfg.RepoURL,
+		"cacheDir", cfg.CacheDir,
+		"cacheTTL", cfg.CacheTTL,
+		"noCache", cfg.NoCache,
+		"httpTimeout", cfg.HTTPTimeout,
 		"bucket", cfg.Bucket,
 		"prefix", cfg.Prefix,
 		"s3Endpoint", cfg.S3Endpoint,
@@ -115,6 +130,13 @@ func normalizeReadOnlyConfig(cfg *config.Config) {
 		"sftpHasPassword", cfg.SFTPPassword != "",
 		"verbosity", verbosity,
 	)
+}
+
+func requireWritableStorage(cmdName string) error {
+	if cfg.IsReadOnlyStorage() || cfg.RepoURL != "" {
+		return fmt.Errorf("storage backend %q is read-only and cannot be used with %q", cfg.Storage, cmdName)
+	}
+	return nil
 }
 
 func buildStorageBackend(ctx context.Context) (storage.StorageBackend, error) {
@@ -201,8 +223,27 @@ func buildStorageBackend(ctx context.Context) (storage.StorageBackend, error) {
 			InsecureIgnoreHostKey: cfg.SFTPInsecureIgnoreHostKey,
 		})
 
+	case "http", "https":
+		if err := config.ValidateRepoURL(cfg.RepoURL); err != nil {
+			return nil, err
+		}
+		slog.Debug("Initializing HTTP/HTTPS storage backend",
+			"url", cfg.RepoURL,
+			"cacheDir", cfg.CacheDir,
+			"cacheTTL", cfg.CacheTTL,
+			"noCache", cfg.NoCache,
+			"timeout", cfg.HTTPTimeout,
+		)
+		return storage.NewHTTPBackend(storage.HTTPOptions{
+			BaseURL:  cfg.RepoURL,
+			CacheDir: cfg.CacheDir,
+			CacheTTL: cfg.CacheTTL,
+			NoCache:  cfg.NoCache,
+			Timeout:  cfg.HTTPTimeout,
+		})
+
 	default:
-		return nil, fmt.Errorf("unsupported storage backend: %q (supported: file, s3, sftp)", cfg.Storage)
+		return nil, fmt.Errorf("unsupported storage backend: %q (supported: file, s3, sftp, http)", cfg.Storage)
 	}
 }
 
