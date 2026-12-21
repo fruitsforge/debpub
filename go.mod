@@ -13,7 +13,7 @@ require (
 	github.com/klauspost/compress v1.21.0
 	github.com/pkg/sftp v1.13.13
 	github.com/spf13/cobra v1.10.2
-	github.com/ulikunitz/xz v0.5.17
+	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/crypto v0.62.0
 )
 
