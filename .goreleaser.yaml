@@ -23,9 +23,9 @@ builds:
       - arm64
     ldflags:
       - -s -w
-      - -X debpub/internal/version.Version={{ .Version }}
-      - -X debpub/internal/version.GitCommit={{ .Commit }}
-      - -X debpub/internal/version.BuildDate={{ .Date }}
+      - -X github.com/fruitsforge/debpub/internal/version.Version={{ .Version }}
+      - -X github.com/fruitsforge/debpub/internal/version.GitCommit={{ .Commit }}
+      - -X github.com/fruitsforge/debpub/internal/version.BuildDate={{ .Date }}
 
 archives:
   - format: tar.gz
@@ -50,3 +50,17 @@ changelog:
     exclude:
       - '^docs:'
       - '^test:'
+
+nfpms:
+  - id: debpub-pkg
+    package_name: debpub
+    homepage: https://github.com/fruitsforge/debpub
+    maintainer: Vladimir <fruitsforge@users.noreply.github.com>
+    description: Modern, stateless Debian repository packaging and publishing tool written in Go.
+    license: Apache-2.0
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/bin
+    recommends:
+      - gnupg

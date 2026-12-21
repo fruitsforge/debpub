@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/logging"
 )
 
 var (

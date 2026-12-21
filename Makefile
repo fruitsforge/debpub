@@ -1,4 +1,4 @@
-.PHONY: all build test clean docker-build docker-test release
+.PHONY: all build lint test clean docker-build docker-test release
 
 BINARY_NAME=debpub
 BIN_DIR=bin
@@ -16,9 +16,9 @@ else
 endif
 
 LDFLAGS=-s -w \
-	-X debpub/internal/version.Version=$(VERSION) \
-	-X debpub/internal/version.GitCommit=$(GIT_COMMIT) \
-	-X debpub/internal/version.BuildDate=$(BUILD_DATE)
+	-X github.com/fruitsforge/debpub/internal/version.Version=$(VERSION) \
+	-X github.com/fruitsforge/debpub/internal/version.GitCommit=$(GIT_COMMIT) \
+	-X github.com/fruitsforge/debpub/internal/version.BuildDate=$(BUILD_DATE)
 
 all: test build
 

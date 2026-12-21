@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"debpub/internal/config"
-	"debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/logging"
 )
 
 type bypassCacheKey struct{}

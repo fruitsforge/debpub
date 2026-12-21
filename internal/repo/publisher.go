@@ -15,9 +15,9 @@ import (
 	"slices"
 	"strings"
 
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // Publisher coordinates the Debian repository publishing lifecycle.

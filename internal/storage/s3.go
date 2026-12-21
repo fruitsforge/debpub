@@ -14,7 +14,7 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
-	"debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/logging"
 )
 
 // S3Backend implements StorageBackend for AWS S3 and S3-compatible endpoints.

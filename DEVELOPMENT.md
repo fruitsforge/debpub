@@ -1,6 +1,6 @@
-# Developer & Contributor Guide (`DEVELOPMENT.md`)
+# Developer Guide (`DEVELOPMENT.md`)
 
-This guide is intended for developers, maintainers, and contributors working on the `debpub` codebase.
+This guide is intended for developing, testing, and maintaining the `debpub` codebase.
 
 ---
 
@@ -118,7 +118,7 @@ This command:
 
 ## 6. Coding Standards & Guidelines
 
-Before submitting PRs, ensure code conforms to the project conventions:
+Ensure all changes conform to the project conventions:
 
 1. **Idiomatic Go**:
    - Structured logging via standard `log/slog`.

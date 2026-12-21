@@ -18,7 +18,7 @@ import (
 	"sync"
 	"testing"
 
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 type mockDownloadBackend struct {

@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 
-	"debpub/internal/compress"
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/logging"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/compress"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // RemoveTarget uniquely identifies a package stanza confirmed for removal.

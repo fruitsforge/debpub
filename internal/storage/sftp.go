@@ -20,7 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/logging"
 )
 
 const defaultSFTPDialTimeout = 30 * time.Second

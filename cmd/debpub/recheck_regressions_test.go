@@ -12,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/config"
 )
 
 func TestConfirmActionRespectsContextCancellation(t *testing.T) {

@@ -23,7 +23,7 @@ ARG BUILD_DATE=unknown
 
 RUN CGO_ENABLED=0 GOOS=linux go build \
     -trimpath \
-    -ldflags="-s -w -X debpub/internal/version.Version=${VERSION} -X debpub/internal/version.GitCommit=${GIT_COMMIT} -X debpub/internal/version.BuildDate=${BUILD_DATE}" \
+    -ldflags="-s -w -X github.com/fruitsforge/debpub/internal/version.Version=${VERSION} -X github.com/fruitsforge/debpub/internal/version.GitCommit=${GIT_COMMIT} -X github.com/fruitsforge/debpub/internal/version.BuildDate=${BUILD_DATE}" \
     -o /bin/debpub .
 
 # ==========================================

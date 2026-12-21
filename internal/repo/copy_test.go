@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"debpub/internal/config"
-	"debpub/internal/storage"
-	"debpub/internal/testutil"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/testutil"
 )
 
 // spyStorage wraps a StorageBackend to record all write paths (Put / PutBytes).

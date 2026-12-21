@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"debpub/internal/config"
-	"debpub/internal/storage"
-	"debpub/internal/testutil"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/testutil"
 )
 
 // lockSpyStorage wraps a StorageBackend to track distributed lock acquisitions and releases.

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"debpub/internal/config"
-	"debpub/internal/storage"
-	"debpub/internal/testutil"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/testutil"
 )
 
 func TestPublisherEndToEnd(t *testing.T) {

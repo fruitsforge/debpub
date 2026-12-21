@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"debpub/internal/config"
-	"debpub/internal/logging"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // CleanOptions controls pool garbage collection execution mode.

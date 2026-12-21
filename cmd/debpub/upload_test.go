@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"debpub/internal/config"
-	"debpub/internal/repo"
-	"debpub/internal/testutil"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/repo"
+	"github.com/fruitsforge/debpub/internal/testutil"
 )
 
 func resetUploadCmdState(t *testing.T) {

@@ -13,9 +13,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"debpub/internal/config"
-	"debpub/internal/logging"
-	"debpub/internal/version"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/version"
 )
 
 var (

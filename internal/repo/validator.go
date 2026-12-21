@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"debpub/internal/debian"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // Signature status constants reported in ValidationReport and DistributionReport.

@@ -11,6 +11,25 @@ on:
       - '**'
 
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          args: ./cmd/... ./internal/...
+
   unit-test:
     name: Unit Tests
     runs-on: ubuntu-26.04

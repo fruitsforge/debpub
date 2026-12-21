@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 func TestLockInfoUnmarshalAliases(t *testing.T) {

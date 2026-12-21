@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"debpub/internal/testutil"
+	"github.com/fruitsforge/debpub/internal/testutil"
 )
 
 // writeDebToDisk writes a test deb file to disk and returns its path
