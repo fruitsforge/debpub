@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blakesmith/ar"
+	"github.com/anchore/ar"
 )
 
 // DebOptions defines customizable parameters for generating test .deb packages.
