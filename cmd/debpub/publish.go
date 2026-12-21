@@ -32,6 +32,9 @@ Positional arguments can be:
 		if err := loadConfigWithPrecedence(cmd); err != nil {
 			return fmt.Errorf("config error: %w", err)
 		}
+		if err := requireWritableStorage(cmd.Name()); err != nil {
+			return err
+		}
 
 		normalizeAndLogConfig(cmd, cfg)
 

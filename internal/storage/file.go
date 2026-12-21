@@ -18,6 +18,10 @@ var (
 	ErrAlreadyExists = errors.New("storage: object already exists")
 	// ErrNotFound is returned when an object does not exist.
 	ErrNotFound = errors.New("storage: object not found")
+	// ErrReadOnlyBackend is returned when a write operation is attempted on a read-only storage backend.
+	ErrReadOnlyBackend = errors.New("storage: backend is read-only")
+	// ErrUnsupported is returned when a storage backend does not support an operation.
+	ErrUnsupported = errors.New("storage: operation not supported")
 )
 
 // FileBackend implements StorageBackend for the local filesystem or mounted volumes.

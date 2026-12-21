@@ -32,6 +32,13 @@ Examples:
   # Start web browser against remote AWS S3 repository
   debpub serve -b repo-deb.dev.example.com --s3-profile dev -c bookworm
 
+  # Browse a foreign remote APT repository over HTTPS (uses system temp cache)
+  debpub serve --url https://deb.debian.org/debian -c bookworm --component main
+
+  # Browse a foreign remote APT repository with custom cache directory or no disk cache
+  debpub serve --url https://apt.releases.hashicorp.com -c bookworm --cache-dir ./repositories/hashicorp
+  debpub serve --url https://example.com/apt -c stable --no-cache
+
   # Custom server port and bind address
   debpub serve --server-port 8088 --server-bind 0.0.0.0 --dir /var/repo
 
@@ -42,7 +49,7 @@ Examples:
 			return fmt.Errorf("config error: %w", err)
 		}
 
-		normalizeAndLogConfig(cmd, cfg)
+		normalizeReadOnlyConfig(cfg)
 
 		ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
@@ -118,6 +125,11 @@ func init() {
 	serveCmd.Flags().StringVar(&cfg.ServerBind, "server-bind", config.DefaultServerBind, "HTTP server bind IP address or hostname")
 	serveCmd.Flags().StringVar(&cfg.ServerTLSCert, "server-tls-cert", "", "Path to TLS certificate for HTTPS")
 	serveCmd.Flags().StringVar(&cfg.ServerTLSKey, "server-tls-key", "", "Path to TLS private key for HTTPS")
+	serveCmd.Flags().StringVar(&cfg.RepoURL, "url", "", "Base URL of a foreign remote APT repository over http:// or https:// (auto-selects read-only http storage)")
+	serveCmd.Flags().StringVar(&cfg.CacheDir, "cache-dir", cfg.CacheDir, "Local directory used to cache downloaded HTTP index files")
+	serveCmd.Flags().Var(newFlexibleDurationValue(cfg.CacheTTL, &cfg.CacheTTL), "cache-ttl", "Duration cached HTTP index files remain fresh before revalidation (0 reuses until manual refresh)")
+	serveCmd.Flags().BoolVar(&cfg.NoCache, "no-cache", false, "Disable persisting downloaded HTTP index files to local disk")
+	serveCmd.Flags().Var(newFlexibleDurationValue(cfg.HTTPTimeout, &cfg.HTTPTimeout), "http-timeout", "Per-request timeout for fetching remote HTTP index files")
 
 	rootCmd.AddCommand(serveCmd)
 }

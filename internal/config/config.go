@@ -3,9 +3,12 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -42,6 +45,11 @@ type Config struct {
 	SFTPKnownHosts            string            `json:"sftp_known_hosts"`
 	SFTPInsecureIgnoreHostKey bool              `json:"sftp_insecure_ignore_host_key"`
 	LocalDir                  string            `json:"local_dir"`
+	RepoURL                   string            `json:"repo_url"`
+	CacheDir                  string            `json:"cache_dir"`
+	CacheTTL                  time.Duration     `json:"cache_ttl"`
+	NoCache                   bool              `json:"no_cache"`
+	HTTPTimeout               time.Duration     `json:"http_timeout"`
 	ServerPort                int               `json:"server_port"`
 	ServerBind                string            `json:"server_bind"`
 	ServerTLSCert             string            `json:"server_tls_cert"`
@@ -69,6 +77,7 @@ type ConfigFileSchema struct {
 	Lock             *LockConfig       `json:"lock"`
 	S3               *S3Config         `json:"s3"`
 	SFTP             *SFTPConfig       `json:"sftp"`
+	HTTP             *HTTPConfig       `json:"http"`
 	Metadata         map[string]string `json:"metadata"`
 }
 
@@ -116,11 +125,50 @@ type SFTPConfig struct {
 	InsecureIgnoreHostKey *bool  `json:"insecure_ignore_host_key"`
 }
 
+// HTTPConfig holds remote read-only HTTP/HTTPS storage parameters in configuration files.
+type HTTPConfig struct {
+	URL      string `json:"url"`
+	CacheDir string `json:"cache_dir"`
+	CacheTTL any    `json:"cache_ttl"`
+	NoCache  *bool  `json:"no_cache"`
+	Timeout  any    `json:"timeout"`
+}
+
+// IsReadOnlyStorage reports whether the configured storage backend is read-only.
+func (c *Config) IsReadOnlyStorage() bool {
+	if c == nil {
+		return false
+	}
+	return c.Storage == "http" || c.Storage == "https"
+}
+
+// ValidateRepoURL validates that rawURL is a well-formed http:// or https:// repository URL.
+func ValidateRepoURL(rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return errors.New("missing required --url for http storage")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid repository URL %q: %w", rawURL, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("unsupported repository URL scheme %q (expected http or https)", u.Scheme)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("invalid repository URL %q: missing host", rawURL)
+	}
+	return nil
+}
+
 // DefaultConfig returns baseline configuration defaults.
 func DefaultConfig() *Config {
 	return &Config{
 		Storage:          DefaultStorage,
 		LocalDir:         DefaultLocalDir,
+		CacheDir:         DefaultHTTPCacheDir(),
+		CacheTTL:         DefaultHTTPCacheTTL,
+		HTTPTimeout:      DefaultHTTPTimeout,
 		Component:        DefaultComponent,
 		LockEnabled:      DefaultLockEnabled,
 		LockTimeout:      DefaultLockTimeout,
@@ -278,6 +326,35 @@ func LoadConfigFile(path string, target *Config) error {
 		}
 		if schema.SFTP.InsecureIgnoreHostKey != nil {
 			target.SFTPInsecureIgnoreHostKey = *schema.SFTP.InsecureIgnoreHostKey
+		}
+	}
+
+	if schema.HTTP != nil {
+		if schema.HTTP.URL != "" {
+			target.RepoURL = schema.HTTP.URL
+		}
+		if schema.HTTP.CacheDir != "" {
+			target.CacheDir = schema.HTTP.CacheDir
+		}
+		if schema.HTTP.CacheTTL != nil {
+			d, err := parseJSONDuration(schema.HTTP.CacheTTL)
+			if err != nil {
+				return fmt.Errorf("config: invalid http.cache_ttl %v in %q: %w", schema.HTTP.CacheTTL, path, err)
+			}
+			target.CacheTTL = d
+		}
+		if schema.HTTP.NoCache != nil {
+			target.NoCache = *schema.HTTP.NoCache
+		}
+		if schema.HTTP.Timeout != nil {
+			d, err := parseJSONDuration(schema.HTTP.Timeout)
+			if err != nil {
+				return fmt.Errorf("config: invalid http.timeout %v in %q: %w", schema.HTTP.Timeout, path, err)
+			}
+			if d <= 0 {
+				return fmt.Errorf("config: http.timeout must be positive in %q, got %v", path, d)
+			}
+			target.HTTPTimeout = d
 		}
 	}
 

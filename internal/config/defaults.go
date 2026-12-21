@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +21,14 @@ const (
 	DefaultSFTPPort         = 22
 	DefaultServerPort       = 8080
 	DefaultServerBind       = "127.0.0.1"
+	DefaultHTTPCacheTTL     = 1 * time.Hour
+	DefaultHTTPTimeout      = 30 * time.Second
 )
+
+// DefaultHTTPCacheDir returns the default local cache directory for HTTP/HTTPS repositories.
+func DefaultHTTPCacheDir() string {
+	return filepath.Join(os.TempDir(), "debpub-cache")
+}
 
 // ParseDurationFlexible parses a duration from string supporting both:
 // - Standard Go duration strings with unit suffixes (e.g. "2m", "120s", "3m", "90s")
@@ -53,6 +62,9 @@ func ParseDurationFlexible(val string) (time.Duration, error) {
 func FormatDurationDisplay(d time.Duration) string {
 	if d <= 0 {
 		return "0s"
+	}
+	if d%time.Hour == 0 {
+		return fmt.Sprintf("%dh", int(d.Hours()))
 	}
 	if d%time.Minute == 0 {
 		return fmt.Sprintf("%dm", int(d.Minutes()))

@@ -82,7 +82,7 @@ func init() {
 
 	rootCmd.PersistentFlags().StringVar(&configFile, "config", "", "Path to debpub.json configuration file")
 	rootCmd.PersistentFlags().CountVarP(&verbosity, "verbose", "v", "Increase logging verbosity (-v debug, -vv trace with source, -vvv include SDK/transport diagnostics)")
-	rootCmd.PersistentFlags().StringVar(&cfg.Storage, "storage", cfg.Storage, "Storage backend: s3, sftp, file")
+	rootCmd.PersistentFlags().StringVar(&cfg.Storage, "storage", cfg.Storage, "Storage backend: s3, sftp, file, http")
 	rootCmd.PersistentFlags().StringVarP(&cfg.Codename, "codename", "c", "", "Debian distribution codename (e.g. stable, bookworm, jammy)")
 	rootCmd.PersistentFlags().StringVarP(&cfg.Component, "component", "m", cfg.Component, "Debian repository component (e.g. main, contrib, non-free)")
 	rootCmd.PersistentFlags().StringVar(&cfg.LocalDir, "dir", cfg.LocalDir, "Local repository directory path when using file storage")
@@ -154,64 +154,75 @@ func (d *flexibleDurationValue) String() string {
 
 // loadConfigWithPrecedence merges --config debpub.json into cfg without overwriting CLI flags explicitly set by user.
 func loadConfigWithPrecedence(cmd *cobra.Command) error {
-	if configFile == "" {
-		return nil
+	if configFile != "" {
+		fileCfg := config.DefaultConfig()
+		if err := config.LoadConfigFile(configFile, fileCfg); err != nil {
+			return err
+		}
+		slog.Debug("Loaded configuration file", "path", configFile)
+
+		// Apply file configuration only for flags that were NOT explicitly set on the command line
+		applyStringIfNotChanged(cmd, "storage", &cfg.Storage, fileCfg.Storage)
+		applyStringIfNotChanged(cmd, "codename", &cfg.Codename, fileCfg.Codename)
+		applyStringIfNotChanged(cmd, "component", &cfg.Component, fileCfg.Component)
+		applyStringIfNotChanged(cmd, "dir", &cfg.LocalDir, fileCfg.LocalDir)
+		applyStringIfNotChanged(cmd, "url", &cfg.RepoURL, fileCfg.RepoURL)
+		applyStringIfNotChanged(cmd, "cache-dir", &cfg.CacheDir, fileCfg.CacheDir)
+		if !cmd.Flags().Changed("cache-ttl") {
+			cfg.CacheTTL = fileCfg.CacheTTL
+		}
+		applyBoolIfNotChanged(cmd, "no-cache", &cfg.NoCache, fileCfg.NoCache)
+		applyDurationIfNotChanged(cmd, "http-timeout", &cfg.HTTPTimeout, fileCfg.HTTPTimeout)
+		applyStringIfNotChanged(cmd, "bucket", &cfg.Bucket, fileCfg.Bucket)
+		applyStringIfNotChanged(cmd, "prefix", &cfg.Prefix, fileCfg.Prefix)
+		applyStringIfNotChanged(cmd, "s3-endpoint", &cfg.S3Endpoint, fileCfg.S3Endpoint)
+		applyBoolIfNotChanged(cmd, "s3-force-path-style", &cfg.S3ForcePathStyle, fileCfg.S3ForcePathStyle)
+		applyBoolIfNotChanged(cmd, "s3-legacy-locking", &cfg.S3LegacyLocking, fileCfg.S3LegacyLocking)
+		applyStringIfNotChanged(cmd, "s3-profile", &cfg.S3Profile, fileCfg.S3Profile)
+		applyStringIfNotChanged(cmd, "s3-region", &cfg.S3Region, fileCfg.S3Region)
+		applyStringIfNotChanged(cmd, "sftp-host", &cfg.SFTPHost, fileCfg.SFTPHost)
+		applyIntIfNotChanged(cmd, "sftp-port", &cfg.SFTPPort, fileCfg.SFTPPort)
+		applyStringIfNotChanged(cmd, "sftp-user", &cfg.SFTPUser, fileCfg.SFTPUser)
+		applyStringIfNotChanged(cmd, "sftp-password", &cfg.SFTPPassword, fileCfg.SFTPPassword)
+		applyStringIfNotChanged(cmd, "sftp-key", &cfg.SFTPKeyPath, fileCfg.SFTPKeyPath)
+		applyStringIfNotChanged(cmd, "sftp-known-hosts", &cfg.SFTPKnownHosts, fileCfg.SFTPKnownHosts)
+		applyBoolIfNotChanged(cmd, "sftp-insecure-ignore-host-key", &cfg.SFTPInsecureIgnoreHostKey, fileCfg.SFTPInsecureIgnoreHostKey)
+		if cfg.SFTPKnownHosts != "" {
+			cfg.SFTPInsecureIgnoreHostKey = false
+		}
+		applyBoolIfNotChanged(cmd, "lock", &cfg.LockEnabled, fileCfg.LockEnabled)
+		applyDurationIfNotChanged(cmd, "lock-timeout", &cfg.LockTimeout, fileCfg.LockTimeout)
+		applyDurationIfNotChanged(cmd, "lock-ttl", &cfg.LockTTL, fileCfg.LockTTL)
+		applyStringIfNotChanged(cmd, "origin", &cfg.Origin, fileCfg.Origin)
+		applyStringIfNotChanged(cmd, "label", &cfg.Label, fileCfg.Label)
+		applyStringIfNotChanged(cmd, "suite", &cfg.Suite, fileCfg.Suite)
+		applyStringIfNotChanged(cmd, "description", &cfg.Description, fileCfg.Description)
+		applyBoolIfNotChanged(cmd, "preserve-versions", &cfg.PreserveVersions, fileCfg.PreserveVersions)
+		applyBoolIfNotChanged(cmd, "sign", &cfg.Sign, fileCfg.Sign)
+		if !cmd.Flags().Changed("sign") && fileCfg.SignExplicit {
+			cfg.SignExplicit = true
+		}
+		applyStringIfNotChanged(cmd, "gpg-key", &cfg.GPGKey, fileCfg.GPGKey)
+		applyStringIfNotChanged(cmd, "gpg-passphrase", &cfg.GPGPassphrase, fileCfg.GPGPassphrase)
+		applyIntIfNotChanged(cmd, "server-port", &cfg.ServerPort, fileCfg.ServerPort)
+		applyStringIfNotChanged(cmd, "server-bind", &cfg.ServerBind, fileCfg.ServerBind)
+		applyStringIfNotChanged(cmd, "server-tls-cert", &cfg.ServerTLSCert, fileCfg.ServerTLSCert)
+		applyStringIfNotChanged(cmd, "server-tls-key", &cfg.ServerTLSKey, fileCfg.ServerTLSKey)
+
+		if len(fileCfg.Architectures) > 0 {
+			cfg.Architectures = slices.Clone(fileCfg.Architectures)
+		}
+		if len(fileCfg.GPGExtraArgs) > 0 {
+			cfg.GPGExtraArgs = slices.Clone(fileCfg.GPGExtraArgs)
+		}
+		maps.Copy(cfg.ExtraMetadata, fileCfg.ExtraMetadata)
 	}
 
-	fileCfg := config.DefaultConfig()
-	if err := config.LoadConfigFile(configFile, fileCfg); err != nil {
-		return err
+	// Auto-select read-only HTTP storage backend when --url / http.url is provided
+	// and --storage was not explicitly overridden to another backend.
+	if cfg.RepoURL != "" && !cmd.Flags().Changed("storage") && cfg.Storage == config.DefaultStorage {
+		cfg.Storage = "http"
 	}
-	slog.Debug("Loaded configuration file", "path", configFile)
-
-	// Apply file configuration only for flags that were NOT explicitly set on the command line
-	applyStringIfNotChanged(cmd, "storage", &cfg.Storage, fileCfg.Storage)
-	applyStringIfNotChanged(cmd, "codename", &cfg.Codename, fileCfg.Codename)
-	applyStringIfNotChanged(cmd, "component", &cfg.Component, fileCfg.Component)
-	applyStringIfNotChanged(cmd, "dir", &cfg.LocalDir, fileCfg.LocalDir)
-	applyStringIfNotChanged(cmd, "bucket", &cfg.Bucket, fileCfg.Bucket)
-	applyStringIfNotChanged(cmd, "prefix", &cfg.Prefix, fileCfg.Prefix)
-	applyStringIfNotChanged(cmd, "s3-endpoint", &cfg.S3Endpoint, fileCfg.S3Endpoint)
-	applyBoolIfNotChanged(cmd, "s3-force-path-style", &cfg.S3ForcePathStyle, fileCfg.S3ForcePathStyle)
-	applyBoolIfNotChanged(cmd, "s3-legacy-locking", &cfg.S3LegacyLocking, fileCfg.S3LegacyLocking)
-	applyStringIfNotChanged(cmd, "s3-profile", &cfg.S3Profile, fileCfg.S3Profile)
-	applyStringIfNotChanged(cmd, "s3-region", &cfg.S3Region, fileCfg.S3Region)
-	applyStringIfNotChanged(cmd, "sftp-host", &cfg.SFTPHost, fileCfg.SFTPHost)
-	applyIntIfNotChanged(cmd, "sftp-port", &cfg.SFTPPort, fileCfg.SFTPPort)
-	applyStringIfNotChanged(cmd, "sftp-user", &cfg.SFTPUser, fileCfg.SFTPUser)
-	applyStringIfNotChanged(cmd, "sftp-password", &cfg.SFTPPassword, fileCfg.SFTPPassword)
-	applyStringIfNotChanged(cmd, "sftp-key", &cfg.SFTPKeyPath, fileCfg.SFTPKeyPath)
-	applyStringIfNotChanged(cmd, "sftp-known-hosts", &cfg.SFTPKnownHosts, fileCfg.SFTPKnownHosts)
-	applyBoolIfNotChanged(cmd, "sftp-insecure-ignore-host-key", &cfg.SFTPInsecureIgnoreHostKey, fileCfg.SFTPInsecureIgnoreHostKey)
-	if cfg.SFTPKnownHosts != "" {
-		cfg.SFTPInsecureIgnoreHostKey = false
-	}
-	applyBoolIfNotChanged(cmd, "lock", &cfg.LockEnabled, fileCfg.LockEnabled)
-	applyDurationIfNotChanged(cmd, "lock-timeout", &cfg.LockTimeout, fileCfg.LockTimeout)
-	applyDurationIfNotChanged(cmd, "lock-ttl", &cfg.LockTTL, fileCfg.LockTTL)
-	applyStringIfNotChanged(cmd, "origin", &cfg.Origin, fileCfg.Origin)
-	applyStringIfNotChanged(cmd, "label", &cfg.Label, fileCfg.Label)
-	applyStringIfNotChanged(cmd, "suite", &cfg.Suite, fileCfg.Suite)
-	applyStringIfNotChanged(cmd, "description", &cfg.Description, fileCfg.Description)
-	applyBoolIfNotChanged(cmd, "preserve-versions", &cfg.PreserveVersions, fileCfg.PreserveVersions)
-	applyBoolIfNotChanged(cmd, "sign", &cfg.Sign, fileCfg.Sign)
-	if !cmd.Flags().Changed("sign") && fileCfg.SignExplicit {
-		cfg.SignExplicit = true
-	}
-	applyStringIfNotChanged(cmd, "gpg-key", &cfg.GPGKey, fileCfg.GPGKey)
-	applyStringIfNotChanged(cmd, "gpg-passphrase", &cfg.GPGPassphrase, fileCfg.GPGPassphrase)
-	applyIntIfNotChanged(cmd, "server-port", &cfg.ServerPort, fileCfg.ServerPort)
-	applyStringIfNotChanged(cmd, "server-bind", &cfg.ServerBind, fileCfg.ServerBind)
-	applyStringIfNotChanged(cmd, "server-tls-cert", &cfg.ServerTLSCert, fileCfg.ServerTLSCert)
-	applyStringIfNotChanged(cmd, "server-tls-key", &cfg.ServerTLSKey, fileCfg.ServerTLSKey)
-
-	if len(fileCfg.Architectures) > 0 {
-		cfg.Architectures = slices.Clone(fileCfg.Architectures)
-	}
-	if len(fileCfg.GPGExtraArgs) > 0 {
-		cfg.GPGExtraArgs = slices.Clone(fileCfg.GPGExtraArgs)
-	}
-	maps.Copy(cfg.ExtraMetadata, fileCfg.ExtraMetadata)
 
 	return nil
 }

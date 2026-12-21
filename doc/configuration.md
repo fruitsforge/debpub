@@ -50,6 +50,13 @@ To avoid repeating flags across CI/CD pipeline steps, `debpub` can be configured
     "key": "~/.ssh/id_ed25519",
     "known_hosts": "~/.ssh/known_hosts",
     "insecure_ignore_host_key": false
+  },
+  "http": {
+    "url": "https://deb.debian.org/debian",
+    "cache_dir": "",
+    "cache_ttl": "1h",
+    "no_cache": false,
+    "timeout": "30s"
   }
 }
 ```
@@ -84,5 +91,6 @@ debpub publish --config debpub.json ./mypackage_1.0.0_amd64.deb
 - **SFTP User**: If `--sftp-user` is omitted, it automatically defaults to the invoking system user (`$USER`).
 - **SFTP Host Key Verification & Precedence**: SSH host keys are verified against `~/.ssh/known_hosts` by default. Supplying `--sftp-known-hosts` (or `sftp.known_hosts`) always takes precedence over `--sftp-insecure-ignore-host-key` (`insecure_ignore_host_key` is omitted whenever a `known_hosts` path is configured).
 - **S3 Conditional Locking**: Uses atomic `If-None-Match: "*"` conditional writes by default and fails closed if an S3-compatible endpoint returns HTTP `501 NotImplemented`. Explicitly set `"legacy_locking": true` (or `--s3-legacy-locking`) to opt into non-atomic check-then-put locking on legacy endpoints.
-- **Flexible Time Formats**: `--lock-timeout` and `--lock-ttl` accept both duration strings (e.g. `2m`, `120s`, `3m`, `180s`) and raw integer seconds without units (e.g. `120`, `180`).
+- **HTTP Storage Auto-Selection**: Supplying `--url` (or `http.url` in `debpub.json`) automatically selects the read-only `http` storage backend unless `--storage` is explicitly overridden. Write subcommands (`publish`, `upload`, `remove`, `clean`, `reindex`, `copy`) reject read-only `http` storage.
+- **Flexible Time Formats**: `--lock-timeout`, `--lock-ttl`, `--cache-ttl`, and `--http-timeout` (and their JSON equivalents) accept both duration strings (e.g. `1h`, `2m`, `30s`) and raw integer seconds without units (e.g. `120`, `180`, `30`).
 - **Auditable Logging**: When defaults or smart fallbacks are applied, `debpub` logs them to standard output for complete transparency in CI/CD pipelines.

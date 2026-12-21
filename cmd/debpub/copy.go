@@ -35,6 +35,9 @@ Examples:
 		if err := loadConfigWithPrecedence(cmd); err != nil {
 			return fmt.Errorf("config error: %w", err)
 		}
+		if err := requireWritableStorage(cmd.Name()); err != nil {
+			return err
+		}
 
 		if cfg.Codename == "" {
 			return errors.New("missing required --codename (-c) or codename in config file")

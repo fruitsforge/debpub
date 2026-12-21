@@ -10,6 +10,7 @@ type RepoInfo struct {
 	Bucket         string    `json:"bucket,omitempty"`
 	Prefix         string    `json:"prefix,omitempty"`
 	LocalDir       string    `json:"local_dir,omitempty"`
+	RepoURL        string    `json:"repo_url,omitempty"`
 	Codename       string    `json:"codename"`
 	Component      string    `json:"component"`
 	Architectures  []string  `json:"architectures"`
