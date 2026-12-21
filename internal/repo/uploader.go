@@ -12,10 +12,10 @@ import (
 	"strings"
 	"sync"
 
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/logging"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // DefaultUploadConcurrency is the default number of parallel upload workers.

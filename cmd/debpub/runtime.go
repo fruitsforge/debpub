@@ -19,10 +19,10 @@ import (
 	smithylogging "github.com/aws/smithy-go/logging"
 	"github.com/spf13/cobra"
 
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/logging"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 func normalizeAndLogConfig(cmd *cobra.Command, cfg *config.Config) {

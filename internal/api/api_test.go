@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 type mockStorage struct {
@@ -77,52 +77,46 @@ func TestAPIServer(t *testing.T) {
 	// Seed mock storage with a Packages index
 	idx := debian.NewIndex()
 	idx.AddOrUpdate(&debian.PackageStanza{
-		PackageControl: debian.PackageControl{
-			Package:       "sample-app",
-			Version:       "1.2.0-1",
-			Architecture:  "arm64",
-			Maintainer:    "Debpub Team <team@example.com>",
-			InstalledSize: 1024,
-			Section:       "utils",
-			Priority:      "optional",
-			Description:   "Sample utility application",
-			Depends:       "libc6 (>= 2.34)",
-		},
-		Filename: "pool/main/s/sample-app/sample-app_1.2.0-1_arm64.deb",
-		Size:     51200,
-		SHA256:   "abcdef1234567890",
+		Package:       "sample-app",
+		Version:       "1.2.0-1",
+		Architecture:  "arm64",
+		Maintainer:    "Debpub Team <team@example.com>",
+		InstalledSize: 1024,
+		Section:       "utils",
+		Priority:      "optional",
+		Description:   "Sample utility application",
+		Depends:       "libc6 (>= 2.34)",
+		Filename:      "pool/main/s/sample-app/sample-app_1.2.0-1_arm64.deb",
+		Size:          51200,
+		SHA256:        "abcdef1234567890",
 	}, true)
 
 	// Add an older version of sample-app
 	idx.AddOrUpdate(&debian.PackageStanza{
-		PackageControl: debian.PackageControl{
-			Package:       "sample-app",
-			Version:       "1.1.0-1",
-			Architecture:  "arm64",
-			Maintainer:    "Debpub Team <team@example.com>",
-			InstalledSize: 1000,
-			Section:       "utils",
-			Priority:      "optional",
-			Description:   "Sample utility application",
-		},
-		Filename: "pool/main/s/sample-app/sample-app_1.1.0-1_arm64.deb",
-		Size:     50000,
-		SHA256:   "1122334455667788",
+		Package:       "sample-app",
+		Version:       "1.1.0-1",
+		Architecture:  "arm64",
+		Maintainer:    "Debpub Team <team@example.com>",
+		InstalledSize: 1000,
+		Section:       "utils",
+		Priority:      "optional",
+		Description:   "Sample utility application",
+		Filename:      "pool/main/s/sample-app/sample-app_1.1.0-1_arm64.deb",
+		Size:          50000,
+		SHA256:        "1122334455667788",
 	}, true)
 
 	// Add second package
 	idx.AddOrUpdate(&debian.PackageStanza{
-		PackageControl: debian.PackageControl{
-			Package:       "other-tool",
-			Version:       "2.0.0",
-			Architecture:  "arm64",
-			Maintainer:    "Other Team <other@example.com>",
-			InstalledSize: 2048,
-			Description:   "Other helper tool",
-		},
-		Filename: "pool/main/o/other-tool/other-tool_2.0.0_arm64.deb",
-		Size:     102400,
-		SHA256:   "aabbccddeeff0011",
+		Package:       "other-tool",
+		Version:       "2.0.0",
+		Architecture:  "arm64",
+		Maintainer:    "Other Team <other@example.com>",
+		InstalledSize: 2048,
+		Description:   "Other helper tool",
+		Filename:      "pool/main/o/other-tool/other-tool_2.0.0_arm64.deb",
+		Size:          102400,
+		SHA256:        "aabbccddeeff0011",
 	}, true)
 
 	mockStore.files["dists/bookworm/main/binary-arm64/Packages"] = idx.Serialize()
@@ -293,16 +287,14 @@ func TestFlatRepositoryLayoutAndDiscovery(t *testing.T) {
 	// Seed flat Packages.gz index under dists/stable/Packages.gz
 	idx := debian.NewIndex()
 	idx.AddOrUpdate(&debian.PackageStanza{
-		PackageControl: debian.PackageControl{
-			Package:      "sample-flat",
-			Version:      "1.0.0",
-			Architecture: "all",
-			Maintainer:   "Flat Team <flat@example.com>",
-			Description:  "Sample flat package",
-		},
-		Filename: "pool/main/s/sample-flat/sample-flat_1.0.0_all.deb",
-		Size:     12345,
-		SHA256:   "abcdef",
+		Package:      "sample-flat",
+		Version:      "1.0.0",
+		Architecture: "all",
+		Maintainer:   "Flat Team <flat@example.com>",
+		Description:  "Sample flat package",
+		Filename:     "pool/main/s/sample-flat/sample-flat_1.0.0_all.deb",
+		Size:         12345,
+		SHA256:       "abcdef",
 	}, true)
 
 	// Compress to .gz

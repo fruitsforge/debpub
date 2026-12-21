@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"debpub/internal/config"
-	"debpub/internal/lock"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/lock"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 const (

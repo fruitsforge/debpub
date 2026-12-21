@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"debpub/internal/config"
-	"debpub/internal/testutil"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/testutil"
 )
 
 func TestBuildStorageBackendS3Options(t *testing.T) {

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/lock"
-	"debpub/internal/storage"
-	"debpub/internal/testutil"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/lock"
+	"github.com/fruitsforge/debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/testutil"
 )
 
 type stubReindexSigner struct{}

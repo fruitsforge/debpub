@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"slices"
 
-	"debpub/internal/compress"
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/compress"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 var (

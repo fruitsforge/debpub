@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"debpub/internal/logging"
-	"debpub/internal/repo"
+	"github.com/fruitsforge/debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/repo"
 )
 
 var (

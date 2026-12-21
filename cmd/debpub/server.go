@@ -15,8 +15,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"debpub/internal/api"
-	"debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/api"
+	"github.com/fruitsforge/debpub/internal/config"
 )
 
 var serveCmd = &cobra.Command{

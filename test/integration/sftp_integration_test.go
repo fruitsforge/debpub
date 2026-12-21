@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"debpub/internal/config"
-	"debpub/internal/repo"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/repo"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 func getSFTPBackend(basePath string) (*storage.SFTPBackend, error) {

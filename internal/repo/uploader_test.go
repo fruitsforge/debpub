@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/storage"
-	"debpub/internal/testutil"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/testutil"
 )
 
 func newTestUploadBackend(t *testing.T) (*storage.FileBackend, string) {

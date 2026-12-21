@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"debpub/internal/config"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 func TestAPI_ReviewRegressions(t *testing.T) {

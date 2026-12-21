@@ -1,4 +1,4 @@
-module debpub
+module github.com/fruitsforge/debpub
 
 go 1.27
 

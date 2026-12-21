@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"debpub/internal/config"
-	"debpub/internal/testutil"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/testutil"
 )
 
 func resetCleanCmdState(t *testing.T) {

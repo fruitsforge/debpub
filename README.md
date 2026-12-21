@@ -32,7 +32,7 @@ Managing Debian repositories in modern CI/CD pipelines (such as **GitHub Actions
 - ⬆️ **Bulk Upload & Repair Sync (`debpub upload`)**: Concurrently upload `.deb` packages or raw directory trees (`--raw`) to S3, SFTP, or disk with overwrite protection (`--overwrite`), simulation (`--dry-run`), and optional locked reindexing (`--no-reindex`).
 - 🗑️ **Safe Package Removal & Pool Purging (`debpub remove`)**: Remove specific versions or architectures (or all versions) from a distribution index under distributed lock, with interactive confirmation (`-y`/`--yes`) and cross-distribution reference-checked `--purge` cleanup of unreferenced `pool/` binaries.
 - 🧹 **Pool Garbage Collection (`debpub clean`)**: Scan all `Packages` indices across every distribution and component under `dists/` to identify and delete orphaned `.deb`/`.udeb`/`.ddeb` binaries in `pool/` under distributed lock, with `--dry-run` reclaim reporting and `-y`/`--yes` non-interactive mode.
-- ⚡ **Zero Runtime Dependencies**: A single self-contained static binary (< 20 MB). Runs cleanly in `scratch`, `alpine`, or minimal CI containers without external runtimes.
+- ⚡ **Zero Runtime Dependencies**: A single self-contained static binary (< 20 MB). Runs cleanly in minimal containers without language runtimes. (The `gpg` binary is only required when signing with `--sign` or verifying signatures with `--verify-signature`.)
 
 ---
 
@@ -40,13 +40,21 @@ Managing Debian repositories in modern CI/CD pipelines (such as **GitHub Actions
 
 ### 1. Installation
 
-#### Precompiled Static Binary
-Download the precompiled static binary for your architecture from [GitHub Releases](https://github.com/fruitsforge/debpub/releases):
+#### Precompiled Static Binary (`.tar.gz` / `.zip`)
+Download the archive for your OS and architecture from [GitHub Releases](https://github.com/fruitsforge/debpub/releases):
 
 ```bash
 # Example for Linux amd64
-curl -sSL -o /usr/local/bin/debpub https://github.com/fruitsforge/debpub/releases/latest/download/debpub_linux_amd64
-chmod +x /usr/local/bin/debpub
+curl -sSL https://github.com/fruitsforge/debpub/releases/download/v1.0.0/debpub_1.0.0_linux_amd64.tar.gz \
+  | tar -xz -C /usr/local/bin debpub
+```
+
+#### `.deb` / `.rpm` Packages
+Installable `.deb` and `.rpm` packages for `amd64` and `arm64` are attached to each [GitHub Release](https://github.com/fruitsforge/debpub/releases).
+
+#### Go Install
+```bash
+go install github.com/fruitsforge/debpub@latest
 ```
 
 #### Docker
@@ -108,7 +116,7 @@ For complete configuration options, advanced recipes, and command references:
   Annotated `debpub.json` schema, layered configuration precedence (CLI flags > Config file > Environment variables > Built-in defaults), and smart auto-detection rules.
 - 📋 **[Command & Flag Reference](doc/reference.md)**  
   Full flag tables for `debpub publish`, `debpub remove`, `debpub clean`, `debpub serve`, `debpub validate`, `debpub download`, `debpub upload`, and `debpub reindex`, along with REST API endpoint specifications.
-- 🛠️ **[Developer & Contributor Guide](DEVELOPMENT.md)**  
+- 🛠️ **[Developer Guide](DEVELOPMENT.md)**  
   Building from source, running tests with race detector (`-race`), and using the Docker Compose test harness (MinIO + SFTP).
 
 ---
@@ -122,9 +130,17 @@ For complete configuration options, advanced recipes, and command references:
 
 ---
 
+## Feedback & Feature Requests
+
+Bug reports and feature requests are welcome via [GitHub Issues](https://github.com/fruitsforge/debpub/issues). For security vulnerabilities, please follow [SECURITY.md](SECURITY.md) using GitHub Private Vulnerability Reporting.
+
+Please note that `debpub` does **not** accept external code contributions (pull requests).
+
+---
+
 ## Authors & Development
 
-- **Architecture & Maintainer**: Vladimir & Contributors
+- **Architecture & Maintainer**: Vladimir
 - **Development**: Architected and developed with pair-programming assistance from Advanced AI Coding Agents (Google Antigravity / Gemini).
 
 ---

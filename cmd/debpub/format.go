@@ -7,8 +7,8 @@ import (
 	"io"
 	"text/tabwriter"
 
-	"debpub/internal/debian"
-	"debpub/internal/repo"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/repo"
 )
 
 func writePackageTable(w io.Writer, stanzas []*debian.PackageStanza) error {

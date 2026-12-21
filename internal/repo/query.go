@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"slices"
 
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/logging"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // ListOptions specifies repository scope and filtering criteria for listing packages.

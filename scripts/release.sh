@@ -217,8 +217,18 @@ fi
 # Target 4: README.md
 README="README.md"
 if [[ -f "${README}" ]]; then
-    # Update download URL example
-    safe_replace 'debpub_[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*' "debpub_${RAW_VERSION}" "${README}"
+    # Update release tag path and archive filename in download URL example
+    tmp_file="$(mktemp)"
+    TMP_FILES+=("${tmp_file}")
+    sed -e "s|releases/download/v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\(-[0-9A-Za-z.-]*\)\{0,1\}/|releases/download/${TAG_NAME}/|g" \
+        -e "s|debpub_[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\(-[0-9A-Za-z.-]*\)\{0,1\}|debpub_${RAW_VERSION}|g" \
+        "${README}" > "${tmp_file}"
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        diff -u "${README}" "${tmp_file}" || true
+    else
+        cat "${tmp_file}" > "${README}"
+    fi
+    rm -f "${tmp_file}"
 fi
 
 if [[ "${DRY_RUN}" == "true" ]]; then

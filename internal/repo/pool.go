@@ -14,10 +14,10 @@ import (
 	"slices"
 	"strings"
 
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/logging"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // computePoolPath generates the canonical Debian pool storage path:

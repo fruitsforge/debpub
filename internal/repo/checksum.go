@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/debian"
 )
 
 type fileChecksums struct {

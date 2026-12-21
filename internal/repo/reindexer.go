@@ -9,11 +9,11 @@ import (
 	"slices"
 	"strings"
 
-	"debpub/internal/compress"
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/logging"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/compress"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/logging"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // ErrNoPoolPackages is returned when no Debian binary packages (.deb, .udeb, .ddeb)

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"debpub/internal/config"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 func gzipBytes(t *testing.T, data []byte) []byte {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // Server encapsulates the HTTP handler and routing for the debpub repository browser.

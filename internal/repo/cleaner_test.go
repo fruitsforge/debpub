@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"debpub/internal/config"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/storage"
 )
 
 // simulatedStorage is an in-memory StorageBackend for deterministic unit tests,

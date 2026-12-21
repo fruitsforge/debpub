@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	// Version is the semantic release version. Can be overridden via -ldflags="-X debpub/internal/version.Version=v0.0.4".
+	// Version is the semantic release version. Can be overridden via -ldflags="-X github.com/fruitsforge/debpub/internal/version.Version=v0.0.4".
 	Version = "0.0.4"
 
 	// GitCommit is the git SHA injected during build.

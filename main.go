@@ -1,7 +1,7 @@
 package main
 
 import (
-	"debpub/cmd/debpub"
+	"github.com/fruitsforge/debpub/cmd/debpub"
 )
 
 func main() {

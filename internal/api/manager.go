@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"debpub/internal/config"
-	"debpub/internal/debian"
-	"debpub/internal/storage"
+	"github.com/fruitsforge/debpub/internal/config"
+	"github.com/fruitsforge/debpub/internal/debian"
+	"github.com/fruitsforge/debpub/internal/storage"
 
 	"github.com/dsnet/compress/bzip2"
 	"github.com/ulikunitz/xz"

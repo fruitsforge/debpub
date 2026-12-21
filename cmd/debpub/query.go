@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"debpub/internal/repo"
+	"github.com/fruitsforge/debpub/internal/repo"
 )
 
 // initQueryRunner loads config with flag precedence, validates required query flags,
