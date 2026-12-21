@@ -15,7 +15,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/blakesmith/ar"
+	"github.com/anchore/ar"
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz"
 )
@@ -71,7 +71,10 @@ func ParseDebReader(r io.Reader) (*DebPackage, error) {
 	mw := io.MultiWriter(counter, md5H, sha1H, sha256H, sha512H)
 	tee := io.TeeReader(r, mw)
 
-	arReader := ar.NewReader(tee)
+	arReader, err := ar.NewReader(tee)
+	if err != nil {
+		return nil, fmt.Errorf("corrupt ar archive in .deb: %w", err)
+	}
 	var controlData []byte
 
 	for {

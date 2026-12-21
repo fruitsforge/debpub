@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blakesmith/ar"
+	"github.com/anchore/ar"
 	"github.com/klauspost/compress/gzip"
 )
 
